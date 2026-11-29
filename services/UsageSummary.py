@@ -265,7 +265,7 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
 
     - quota 是「卖码当日汇率」折算并固化的额度（500000 quota = 1 USD），
       这里用本轮统一汇率折算，与余额展示口径一致（<1% 误差，见
-      docs/debug/quota-rounding-20260819.md）。
+      docs/archive/debug/quota-rounding-20260819.md）。
     - 排除表（data/excluded_emails.json）与本请求的充值口径保持一致：
       同一批内部/测试邮箱在 tokens 侧被剔除后，激活码侧也必须剔除，否则
       两列差额会凭空多出这部分金额（2026-11-25 实测差 ¥2,299）。
