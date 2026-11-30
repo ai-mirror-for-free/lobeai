@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -69,10 +70,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import requests  # noqa: E402
 
 from tools.ConfigManager import get_config  # noqa: E402
-from tools.LoggerManager import LoggerManager  # noqa: E402
 from tools.TicketNotifier import _base_url, _token  # noqa: E402
 
-logger = LoggerManager(log_file="gotify_notify.log")
+# 不用 lobeai 的 LoggerManager：它的 logger 是单例 "AppLogger"，不管传什么
+# log_file，实际都写进第一个实例的文件（ticket.log），本入口需要独立审计日志。
+LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+LOG_FILE = LOG_DIR / "gotify_notify.log"
+
+
+def _build_logger() -> logging.Logger:
+    log = logging.getLogger("gotify_notify")
+    if not log.handlers:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)
+        log.propagate = False
+    return log
+
+
+logger = _build_logger()
 
 TIMEOUT = (6, 12)
 ATTEMPTS = 2
@@ -133,6 +151,7 @@ def send(title: str, message: str, priority: int, source: str) -> int:
             )
             if resp.status_code < 300:
                 logger.info(f"[notify] sent source={source} priority={priority} title={title}")
+                print("ok")
                 return 0
             last_err = f"HTTP {resp.status_code}: {resp.text[:200]}"
         except requests.RequestException as exc:
