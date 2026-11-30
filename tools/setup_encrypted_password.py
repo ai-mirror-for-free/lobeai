@@ -1,51 +1,73 @@
 """
 密码加密设置工具
-用于生成加密密钥、加密密码
+用于生成/读取加密密钥、加密密码
 
-密钥通过环境变量注入，适用于本地开发和服务器部署
+密钥唯一真源：密钥文件（默认 /etc/claude-agent/encryption.key，
+可由 config.yaml → security.encryption_key_file 覆盖）。
+
+2026-11-30（D-052）：不再读 ENCRYPTION_KEY 环境变量，也不再打印 `export ...` 提示，
+否则「文件 + 环境变量」两个来源会重新长出来。
 """
-import sys
 import os
-from dotenv import load_dotenv
+import sys
+from pathlib import Path
+
 from tools.password_encryption import (
-    generate_encryption_key,
     encrypt_password,
+    generate_encryption_key,
+    key_file_path,
 )
+
+
+def _read_key(path: Path) -> str | None:
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return key or None
+
+
+def _write_key(path: Path, key: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(key + "\n", encoding="utf-8")
+    os.chmod(path, 0o600)
 
 
 def main():
     print("=== 密码加密设置工具 ===\n")
 
-    # 检查是否已有密钥
-    load_dotenv()
-    existing_key = os.environ.get("ENCRYPTION_KEY")
+    path = key_file_path()
+    print(f"密钥文件：{path}\n")
+    existing_key = _read_key(path)
 
     if existing_key:
-        print(f"检测到环境变量中有密钥: {existing_key[:20]}...")
+        print(f"检测到密钥文件中有密钥: {existing_key[:20]}...")
         print("\n请选择密钥来源:")
         print("1. 使用现有密钥")
-        print("2. 生成新密钥（覆盖现有密钥）")
+        print("2. 生成新密钥（覆盖密钥文件，所有密文都要重新加密）")
         choice = input("请输入选项 (1/2): ").strip()
 
         if choice == "1":
             key = existing_key
         elif choice == "2":
             key = generate_encryption_key()
-            print(f"\n生成的新密钥: {key}")
-            print("注意: 需要重新加密所有密码")
+            _write_key(path, key)
+            print(f"\n已写入新密钥: {path}（0600）")
+            print("注意: 需要重新加密 .env / config.yaml 里所有密文")
         else:
             print("无效选项，退出")
             sys.exit(1)
     else:
-        # 生成新密钥
         key = generate_encryption_key()
-        print(f"生成的新密钥: {key}")
+        _write_key(path, key)
+        print(f"密钥文件不存在，已生成并写入: {path}（0600）")
 
     # 加密多个密码
     passwords_to_encrypt = [
-        ("ADMIN_PASSWORD_ENCRYPTED", "Open WebUI 管理员密码"),
+        ("ADMIN_PASSWORD_ENCRYPTED", "管理后台登录密码"),
         ("DB_PASSWORD_ENCRYPTED", "数据库密码"),
         ("NEWAPI_PASSWORD_ENCRYPTED", "New API 密码"),
+        ("CF_ACCESS_CLIENT_SECRET_ENCRYPTED", "Cloudflare Access Service Token Secret"),
     ]
 
     print("\n请输入要加密的密码（直接回车跳过）：\n")
@@ -58,62 +80,42 @@ def main():
         if password:
             encrypted_password = encrypt_password(password, key)
             encrypted_results[env_var] = encrypted_password
-            print(f"  ✓ 已加密\n")
+            print("  ✓ 已加密\n")
 
     # 显示结果
     if encrypted_results:
-        print("\n" + "="*50)
-        print("=== 加密结果 ===")
-        print("="*50)
+        print("\n" + "=" * 50)
+        print("=== 加密结果（写入 .env / config.yaml 的密文）===")
+        print("=" * 50)
 
         for env_var, encrypted_value in encrypted_results.items():
             print(f"\n{env_var}={encrypted_value}")
 
         # 验证解密
         from tools.password_encryption import decrypt_password
-        print("\n" + "="*50)
+
+        print("\n" + "=" * 50)
         print("=== 验证解密 ===")
-        print("="*50)
+        print("=" * 50)
 
         for env_var, encrypted_value in encrypted_results.items():
             try:
-                decrypted = decrypt_password(encrypted_value, key)
+                decrypt_password(encrypted_value, key)
                 print(f"{env_var}: ✓ 解密成功")
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"{env_var}: ✗ 解密失败 - {e}")
 
-        print("\n" + "="*50)
-        print("=== 部署指南 ===")
-        print("="*50)
-
-        print("\n【环境变量配置】")
-        print("\n1. 在 .env 文件中配置:")
-        print("   ```")
-        print(f"   ENCRYPTION_KEY={key}")
-        for env_var, encrypted_value in encrypted_results.items():
-            print(f"   {env_var}={encrypted_value}")
-        print("   ```")
-
-        print("\n2. 或通过命令行环境变量注入:")
-        print("   ```bash")
-        print(f"   export ENCRYPTION_KEY=\"{key}\"")
-        for env_var, encrypted_value in encrypted_results.items():
-            print(f"   export {env_var}=\"{encrypted_value}\"")
-        print("   python your_script.py")
-        print("   ```")
-
-        print("\n3. 使用 systemd 服务:")
-        print("   在服务文件中添加:")
-        print("   ```ini")
-        print(f"   Environment=\"ENCRYPTION_KEY={key}\"")
-        for env_var, encrypted_value in encrypted_results.items():
-            print(f"   Environment=\"{env_var}={encrypted_value}\"")
-        print("   ```")
-
-        print("\n提示: 详细的部署文档请查看 docs/SERVER_DEPLOYMENT.md")
-
-        if existing_key and existing_key != key:
-            print("\n⚠️  注意: 如果之前使用过旧密钥，需要重新加密所有密码")
+        print("\n" + "=" * 50)
+        print("=== 部署说明 ===")
+        print("=" * 50)
+        print("\n密钥不放 .env、不进 yaml，只在密钥文件里：")
+        print(f"  {path}   # 0600，root 可读")
+        print("\n把上面的 *ENCRYPTED 密文写进 .env（或 config.yaml）即可，")
+        print("服务启动/调用时按需从密钥文件读 key 解密。")
+        print("\n离线校验（不启动服务）：")
+        print("  cd /root/lobeai && PYTHONPATH=. python -c \\")
+        print("    'from tools.password_encryption import get_encryption_key;"
+              " print(len(get_encryption_key()))'")
     else:
         print("\n未输入任何密码，设置取消")
 

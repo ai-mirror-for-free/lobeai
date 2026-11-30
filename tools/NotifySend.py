@@ -17,8 +17,9 @@ lobeai 监听 0.0.0.0:25141 且对外有反代，内部接口必须再设计一�
 实现
 ----
 直接复用工单通知的 `_base_url()` / `_token()`：url 读 lobeai/config/config.yaml 的
-`gotify.url`，token 是其 `gotify.app_token` 的 Fernet 密文，用 `ENCRYPTION_KEY` 解密
-（线上由 scripts/run_cron.sh 从 /etc/claude-agent/encryption.key 统一 export）。
+`gotify.url`，token 是其 `gotify.app_token` 的 Fernet 密文，密钥读
+`/etc/claude-agent/encryption.key`（唯一真源，2026-11-30 D-052 起 env 已废弃，
+线上脚本不必再 export）。
 
 **不能直接用 TicketNotifier._send()**：它的 `enabled()` 同时被 `tickets.enabled` 门控，
 关掉工单会把系统监控一起静默。这里只认 `gotify.enabled`，且为 false 时**明确报错退出**

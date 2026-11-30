@@ -24,19 +24,13 @@ from tools.DbScript import NewApiDatabaseManager
 
 logger = LoggerManager(log_file="activation_code.log")
 
-# 通过环境变量注入，防止硬编码泄露
 def _get_secret_key() -> str:
-    """从环境变量获取激活码签名密钥，统一使用 ENCRYPTION_KEY"""
-    import os
-    from dotenv import load_dotenv
-    load_dotenv()
+    """激活码签名密钥：与其它密文共用同一把 key（唯一真源见 password_encryption）
 
-    key = os.environ.get("ENCRYPTION_KEY")
-
-    if not key:
-        raise Exception("未设置 ENCRYPTION_KEY 环境变量，无法生成/验证激活码。")
-
-    return key
+    2026-11-30（D-052）：不再直读 ENCRYPTION_KEY 环境变量，统一走 get_encryption_key()，
+    避免「主进程有 key、脚本没有」这种只在一处炸开的分裂状态。
+    """
+    return get_encryption_key()
 
 
 def _generate_code_id() -> str:

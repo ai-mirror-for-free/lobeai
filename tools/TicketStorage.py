@@ -3,7 +3,8 @@
 为什么用签名 URL 而不是 Header 鉴权：
     <img src> 带不了 Authorization 头，工单详情里要直接渲染截图缩略图。
     签名 URL（HMAC + 过期时间）既能让 <img> 直接拉取，又不会产生永久裸链。
-    签名密钥从 ENCRYPTION_KEY 派生，不新增密钥文件。
+    签名密钥派生自密钥文件里的那把 key（唯一入口 tools/password_encryption.py::get_encryption_key），
+    不新增密钥文件（D-052）。
 
 磁盘布局（attachment_dir 相对 lobeai 项目根，默认 data/tickets）：
     data/tickets/<ticket_id>/<uuid>.<ext>
@@ -19,7 +20,8 @@ import time
 import uuid
 from pathlib import Path
 
-from tools.ConfigManager import get_config, get_env
+from tools.ConfigManager import get_config
+from tools.password_encryption import get_encryption_key
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -134,7 +136,10 @@ def resolve_download(rel_path: str | None) -> Path | None:
 # ─── 签名 URL ────────────────────────────────────────────────────────
 
 def _secret() -> bytes:
-    raw = get_env("ENCRYPTION_KEY", "") or get_env("SECRET_KEY", "")
+    # 2026-11-30（D-052）：与其它密文共用同一把 key（唯一真源 /etc/claude-agent/encryption.key）。
+    # 旧实现是 ENCRYPTION_KEY 兜底 SECRET_KEY，等于同一功能有两个来源，已移除。
+    # 影响：改动前已签发的附件 URL 失效（TTL 本来只有 24h，且签名密钥大部分情况下相同）。
+    raw = get_encryption_key()
     return hashlib.sha256(f"{raw}|ticket-attach".encode("utf-8")).digest()
 
 

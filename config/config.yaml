@@ -3,9 +3,17 @@
 # 所有非密钥配置仅从此文件读取，环境变量从 .env 文件读取
 #
 # 说明：
-# - 密钥（*_PASSWORD_ENCRYPTED / ENCRYPTION_KEY）一律只放 .env，不进 yaml
+# - 密钥**本体**只在 /etc/claude-agent/encryption.key（0600），路径见下方 security 段；
+#   ENCRYPTION_KEY 环境变量已废弃（2026-11-30，D-052）
+# - *PASSWORD_ENCRYPTED 等密文放 .env：密文进 yaml 无意义（一改就要重新加密）
 # - 端口说明：25141 lobeai 自身 / 25142 new-api / 25143 其他服务（本仓库不使用）
 # =============================================================================
+
+# --- 密钥 ---
+# 所有密文（DB/new-api/admin 密码、CF token、gotify token、激活码 HMAC、工单附件签名）
+# 共用这把 key；本文件只放路径，key 本体不进仓库、不进 yaml、不进 .env
+security:
+  encryption_key_file: "/etc/claude-agent/encryption.key"
 
 # --- 管理员账号 ---
 admin:

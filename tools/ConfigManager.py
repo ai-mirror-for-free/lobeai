@@ -2,7 +2,8 @@
 统一配置加载器（对齐 claude_agent 的 config/__init__.py 模式）
 
 - 非密钥配置读 config/config.yaml（正式）或 config/config_{ENV}.yaml（如 ENV=dev）
-- 密钥类（*_PASSWORD_ENCRYPTED / ENCRYPTION_KEY）只从 .env / os.environ 读取，不进 yaml
+- 密文类（*_PASSWORD_ENCRYPTED 等）只从 .env / os.environ 读取，不进 yaml；
+  密钥本体只在密钥文件（security.encryption_key_file，见 tools/password_encryption.py，D-052）
 - 读取优先级：os.environ > yaml（保证 .env 或进程注入能覆盖 yaml）
 
 用法:
@@ -30,8 +31,8 @@ _ENV_FILE = _PROJECT_ROOT / ".env"
 load_dotenv(_ENV_FILE)
 
 # 非密钥配置项 -> yaml 路径映射
-# 密钥类（ADMIN_PASSWORD_ENCRYPTED / DB_PASSWORD_ENCRYPTED / NEWAPI_PASSWORD_ENCRYPTED /
-# ENCRYPTION_KEY）刻意不在此表，只允许从 os.environ 读取。
+# 密文类（ADMIN_PASSWORD_ENCRYPTED / DB_PASSWORD_ENCRYPTED / NEWAPI_PASSWORD_ENCRYPTED）
+# 刻意不在此表，只允许从 os.environ 读取；密钥本体不在 env，只从密钥文件读（D-052）。
 _ENV_TO_YAML_PATH = {
     "ADMIN_USERNAME": "admin.username",
     "ADMIN_EMAIL": "admin.email",

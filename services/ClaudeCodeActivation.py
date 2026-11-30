@@ -34,7 +34,8 @@ CLAUDE_PLAN_LEVEL = "claude code"     # 激活码 plan_level + NewAPI token grou
 NAME_PREFIX = "Claude Code - "        # NewAPI token name 前缀
 
 # admin 凭据 env 名（2026-07-24 改用 ADMIN_USERNAME/ADMIN_PASSWORD_ENCRYPTED，
-# 与 tools.VerifyAdmin.get_admin_client 一致；ENCRYPTION_KEY 通过 SSH 注入进程 env）
+# 与 tools.VerifyAdmin.get_admin_client 一致；解密用的密钥只从
+# /etc/claude-agent/encryption.key 读，不再依赖进程 env，见 D-052）
 _ADMIN_USER_ENV = "ADMIN_USERNAME"
 _ADMIN_PASSWORD_ENCRYPTED_ENV = "ADMIN_PASSWORD_ENCRYPTED"
 

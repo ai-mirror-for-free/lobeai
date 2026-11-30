@@ -3,10 +3,16 @@
 # 有 ENV=dev 时加载本文件（与 claude_agent 一致）
 #
 # 说明：
-# - 密钥（*_PASSWORD_ENCRYPTED / ENCRYPTION_KEY）一律只放 .env，不进 yaml
+# - 密钥**本体**只在密钥文件里；本机 dev 用下面的 security.encryption_key_file，
+#   ENCRYPTION_KEY 环境变量已废弃（2026-11-30，D-052）
 # - dev 环境的 DB / new-api 与正式环境同库同实例（154.64.231.128），
 #   仅 host 不同；SERVER_B_URL 与正式一致
 # =============================================================================
+
+# --- 密钥 ---
+# 本地 dev 复制一份与线上同一把 key（否则 .env / config.yaml 的密文解不开），0600 即可
+security:
+  encryption_key_file: "/root/.config/claude-web/encryption.key"
 
 # --- 管理员账号 ---
 admin:
