@@ -18,6 +18,7 @@
 注意：本函数是 lobeai 侧唯一取 key 的入口。激活码 HMAC（ActivationCodeManager）、
 工单附件签名 URL（TicketStorage）都必须走这里，不要各自读环境变量。
 """
+import os
 from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -119,14 +120,16 @@ def decrypt_password(encrypted_password: str, key: str = None) -> str:
         raise Exception("解密失败：密钥不正确或密码已损坏")
 
 
-# 便捷函数：从环境变量解密密码
+# 便捷函数：从环境变量读密文、用密钥文件里的 key 解密
 def get_decrypted_password(env_var_name: str) -> str:
     """
-    从环境变量读取并解密密码
-    :param env_var_name: 环境变量名
+    从环境变量读取密文并解密
+
+    .env 由 tools.ConfigManager 在导入时 load_dotenv 加载，这里不再自己加载
+    （2026-11-30 D-052：移除了 load_dotenv 依赖，避免「文件 + 环境变量」双来源）。
+    :param env_var_name: 环境变量名（密文所在变量，如 DB_PASSWORD_ENCRYPTED）
     :return: 解密后的明文密码
     """
-    load_dotenv()
     encrypted_password = os.environ.get(env_var_name)
 
     if not encrypted_password:
