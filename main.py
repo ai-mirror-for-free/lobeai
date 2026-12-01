@@ -152,6 +152,23 @@ async def admin_login(request: AdminLoginRequest):
     }
 
 
+@app.post("/api/admin/verify")
+async def admin_verify(request: dict):
+    """
+    【内部】校验管理员 token 是否有效（img-keeper 等兄弟服务复用 ais 登录态）
+
+    为什么需要：管理后台已并入 home-admin（admin.chat-keeper.com），登录态由本服务
+    签发且只存在进程内存里（不是 JWT，无法共享密钥验签），兄弟服务只能回调这里确认。
+    只回答"这个 token 是不是有效管理员"，不返回任何业务数据。
+
+    调用方：img-keeper `middle.js` 的 adminFromLobeai（同机 127.0.0.1，结果缓存 60s）。
+    """
+    info = verify_token(str((request or {}).get("token") or ""))
+    if not info:
+        return {"valid": False}
+    return {"valid": True, "username": info.get("username"), "expires_at": info.get("expires_at")}
+
+
 @app.post("/api/admin/generate-activation-codes")
 async def generate_activation_codes(
     request: GenerateActivationCodesRequest,
