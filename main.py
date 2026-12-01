@@ -169,6 +169,22 @@ async def admin_verify(request: dict):
     return {"valid": True, "username": info.get("username"), "expires_at": info.get("expires_at")}
 
 
+@app.post("/api/admin/image-plans")
+async def admin_image_plans():
+    """
+    【管理员】图片站套餐列表（透传 img-keeper `/internal/plans`）
+
+    home-admin 生成 image 激活码时选套餐用；套餐真源在 img-keeper 的 plans 表，
+    这里只做透传，避免在 lobeai 再维护一份价格。
+    """
+    from services.ImageCreditGrant import fetch_image_plans, ImageGrantError
+
+    try:
+        return {"success": True, "data": fetch_image_plans()}
+    except ImageGrantError as e:
+        return {"success": False, "message": str(e), "data": []}
+
+
 @app.post("/api/admin/generate-activation-codes")
 async def generate_activation_codes(
     request: GenerateActivationCodesRequest,

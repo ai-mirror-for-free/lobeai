@@ -84,3 +84,9 @@ gotify:
 # 本地 claude_agent 跑在 25145（见 local-test-env 技能）
 claude_agent:
   url: "http://127.0.0.1:25145"
+
+# --- img-keeper（图片站）---
+# 激活码 product=image 兑换时调它的内部接口加分（D-047）；同机 127.0.0.1，
+# 密钥 IMG_KEEPER_INTERNAL_TOKEN 只在 .env（与 img-keeper 的 INTERNAL_TOKEN 一致）
+img_keeper:
+  url: "http://127.0.0.1:4060"

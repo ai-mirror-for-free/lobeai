@@ -1,6 +1,11 @@
 """
 激活码反查邮箱 / 额度清零退回（管理员运维，仅管理员界面使用）
 
+2026-12-01（D-047）新增图片站（plan_level=image）分支：图片积分在 img-keeper，
+撤销不再调 server_b，而是调 img-keeper `/internal/credits/revoke`
+（扣 min(剩余积分, 码面额)，差额由 img-keeper 记 shortfall），
+审计仍写同一张 activation_code_revocations 表（mode 用 refund 以保证幂等口径一致）。
+
 对应两个管理员接口的服务层：
 1. lookup_activation_code(code)   —— 按激活码反查「谁用了、什么时候用的」（只读）
 2. revoke_activation_code(...)    —— 按激活码清零 或 只退回该激活码面额
@@ -273,17 +278,153 @@ def lookup_activation_code(code: str) -> dict:
             "plan_level": record["plan_level"],
             "days": int(record["days"] or 0),
             "quota": quota,
-            "quota_rmb": _rmb(quota),
+            # image 码的 quota 字段承载「积分」而不是 new-api 额度，不换算人民币
+            "quota_rmb": None if record["plan_level"] == IMAGE_PLAN_LEVEL else _rmb(quota),
             "created_at": record["created_at"].isoformat() if record["created_at"] else None,
             "used": used,
             "used_at": record["used_at"].isoformat() if record["used_at"] else None,
             "used_by": used_by or None,
-            "token_name": f"Claude Code - {used_by}" if used_by else None,
+            "token_name": (
+                f"Claude Code - {used_by}"
+                if used_by and record["plan_level"] != IMAGE_PLAN_LEVEL
+                else None
+            ),
         },
     }
 
 
 # ─── 接口 2：清零 / 退回额度 ─────────────────────────────────────────────
+
+
+IMAGE_PLAN_LEVEL = "image"
+
+
+def _revoke_image_code(
+    code_id: str,
+    record: dict,
+    mode: str,
+    operator: str = "",
+    reason: str = "",
+    dry_run: bool = False,
+) -> dict:
+    """图片站激活码撤销：调 img-keeper 扣回积分（扣 min(剩余, 面额)）
+
+    语义与 Claude Code 侧对齐：
+      - refund → 只扣该码面额（图片侧没有"清零全部积分"的需求，reset 也按面额处理并提示）
+      - 幂等 → 同一 code_id 只能撤一次（复用审计表 mode=refund 的记录）
+      - 审计 → 同一张表，before_remain/after_remain 两列在本分支承载「积分」口径
+    """
+    from services.ImageCreditGrant import revoke_image_credits, ImageGrantError
+
+    if mode == MODE_RESET:
+        logger.info(f"[revoke/image] mode=reset 按面额处理 code_id={code_id}")
+
+    if record.get("used_at") is None:
+        return {"success": False, "message": "该激活码尚未被使用，没有积分可撤销"}
+
+    email = (record.get("used_by") or "").strip()
+    if not email:
+        return {"success": False, "message": "激活码使用记录缺少邮箱，无法定位用户"}
+
+    credits = int(record.get("quota") or 0)
+    if credits <= 0:
+        return {"success": False, "message": "该激活码面额为 0，无法撤销"}
+
+    # 幂等保护：审计表不可用时 fail-closed（宁可不做，也不重复扣）
+    try:
+        existing = _find_refund_record(code_id)
+    except RuntimeError as e:
+        logger.error(f"[revoke/image] 幂等检查失败（审计表不可用）: {e}, code_id={code_id}")
+        return {
+            "success": False,
+            "message": (
+                f"审计表 {REVOCATION_TABLE} 不可用，已拒绝执行以防重复扣积分；"
+                f"请先执行 lobeai/docs/schema.sql 第 8 节 DDL（{e}）"
+            ),
+        }
+    if existing:
+        return {
+            "success": False,
+            "message": (
+                f"该激活码已执行过撤销（{existing['created_at']}，操作人 "
+                f"{existing['operator'] or '-'}，已扣 {existing['deducted']}），不可重复撤销"
+            ),
+        }
+
+    logger.info(
+        f"[revoke/image] start code_id={code_id} email={email} credits={credits} "
+        f"operator={operator} dry_run={dry_run} reason={reason!r}"
+    )
+
+    if dry_run:
+        return {
+            "success": True,
+            "data": {
+                "plan_level": IMAGE_PLAN_LEVEL,
+                "code_id": code_id,
+                "email": email,
+                "mode": mode,
+                "code_credits": credits,
+                "before_credits": None,
+                "after_credits": None,
+                "deducted": credits,
+                "dry_run": True,
+                "audit_saved": None,
+                "note": "图片积分余额以 img-keeper 实际扣减结果为准（撤销时返回 deducted/shortfall）",
+            },
+        }
+
+    try:
+        result = revoke_image_credits(code_id=code_id, credits=credits, reason=reason)
+    except ImageGrantError as e:
+        logger.error(f"[revoke/image] 撤销失败 code_id={code_id}: {e}")
+        return {"success": False, "message": f"图片积分撤销失败：{e}"}
+
+    deducted = int(result.get("deducted") or 0)
+    shortfall = int(result.get("shortfall") or 0)
+    balance = result.get("balance")
+
+    audit_ok, audit_err = _insert_revocation(
+        {
+            "code_id": code_id,
+            "email": email,
+            "mode": MODE_REFUND,
+            "code_quota": credits,
+            "before_remain": deducted + shortfall,
+            "after_remain": int(balance or 0),
+            "deducted": deducted,
+            "used_quota": None,
+            "token_id": None,
+            "operator": operator,
+            "reason": f"[image] {reason}".strip(),
+        }
+    )
+    if not audit_ok:
+        logger.error(f"[revoke/image] 审计写入失败（积分已扣）: {audit_err}")
+
+    logger.info(
+        f"[revoke/image] done code_id={code_id} email={email} "
+        f"deducted={deducted} shortfall={shortfall} balance={balance}"
+    )
+    message = f"已撤销 {deducted} 点图片积分"
+    if shortfall > 0:
+        message += f"（码面额 {credits}，其中 {shortfall} 点已被消费，无法追回）"
+    return {
+        "success": True,
+        "message": message,
+        "data": {
+            "plan_level": IMAGE_PLAN_LEVEL,
+            "code_id": code_id,
+            "email": email,
+            "mode": mode,
+            "code_credits": credits,
+            "deducted": deducted,
+            "shortfall": shortfall,
+            "after_credits": balance,
+            "audit_saved": audit_ok,
+            "audit_error": audit_err or None,
+        },
+    }
 
 
 def revoke_activation_code(
@@ -317,6 +458,16 @@ def revoke_activation_code(
         return {"success": False, "message": message}
 
     code_id = parsed["code_id"]
+
+    if record["plan_level"] == IMAGE_PLAN_LEVEL:
+        return _revoke_image_code(
+            code_id=code_id,
+            record=record,
+            mode=mode,
+            operator=operator,
+            reason=reason,
+            dry_run=dry_run,
+        )
 
     if record["plan_level"] != CLAUDE_PLAN_LEVEL:
         return {
