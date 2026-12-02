@@ -8,7 +8,7 @@ A 端任何定时任务 / 运维脚本要推 gotify，都走这个入口，**不
   - `scripts/claude_status_watch.py`（Claude 官方状态监控，source=claude_status_watch）
 以后新增的脚本直接复用，契约只有「标题 + 正文 + 优先级」。
 
-为什么不在 main.py 开 HTTP 接口
+为什么不在 lobeai_main.py 开 HTTP 接口
 ------------------------------
 lobeai 监听 0.0.0.0:25141 且对外有反代，内部接口必须再设计一套认证（等于又造一套
 凭据）；而 A 端调用方与本服务同机，CLI 调用天然继承 root 权限边界，零端口、零认证、

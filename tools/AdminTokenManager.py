@@ -1,7 +1,7 @@
 """lobeai 管理员本地 token 管理
 
 对外 /api/admin/login 签发短期 token，对接方后续凭 token 调用管理员接口。
-token 存进程内存，单进程部署足够（lobeai 以 python main.py 单进程运行）。
+token 存进程内存，单进程部署足够（lobeai 以 python lobeai_main.py 单进程运行）。
 """
 import secrets
 import time

@@ -1,6 +1,6 @@
 """工单 HTTP 路由（用户端 + 管理端）
 
-挂载方式（main.py 末尾两行，与 TavilyKeyAdmin 一致）：
+挂载方式（lobeai_main.py 末尾两行，与 TavilyKeyAdmin 一致）：
     from services.TicketRoutes import register_ticket_routes
     register_ticket_routes(app)
 
