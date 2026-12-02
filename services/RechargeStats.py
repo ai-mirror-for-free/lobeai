@@ -70,6 +70,7 @@ def _public(entry: dict) -> dict:
         "balance_rmb": entry["balance_rmb"],
         "key_count": entry["key_count"],
         "first_created_at": _to_iso(entry["first_created_ts"]),
+        "last_used_at": _to_iso(entry["last_accessed_ts"]),
         "status": entry["status"],
     }
 
@@ -116,6 +117,7 @@ def get_recharge_stats() -> dict:
                 "used_quota": 0,
                 "key_count": 0,
                 "first_created_ts": 0,
+                "last_accessed_ts": 0,
                 "status": None,
             }
         entry["total_quota"] += int(t.get("total_quota") or 0)
@@ -125,6 +127,10 @@ def get_recharge_stats() -> dict:
         created = int(t.get("created_time") or 0)
         if created and (not entry["first_created_ts"] or created < entry["first_created_ts"]):
             entry["first_created_ts"] = created
+        # 多 key 时取最近一次使用（new-api tokens.accessed_time，扣额度即刷新）
+        accessed = int(t.get("accessed_time") or 0)
+        if accessed > entry["last_accessed_ts"]:
+            entry["last_accessed_ts"] = accessed
         status = int(t.get("status") or 0)
         # 多 key 时取最"差"状态（1=启用），页面据此提示异常
         entry["status"] = status if entry["status"] is None else min(entry["status"], status)
