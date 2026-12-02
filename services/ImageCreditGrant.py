@@ -69,7 +69,7 @@ def _request(method: str, path: str, payload: dict | None = None) -> dict:
 
 
 def fetch_image_plans() -> list:
-    """拉取 img-keeper 的在售套餐（套餐真源在 img-keeper 的 plans 表）"""
+    """拉取可选的积分面额档位（D-047 后无套餐表，档位来自 img-keeper system_settings）"""
     data = _request("GET", "/api/v1/internal/plans")
     return data if isinstance(data, list) else []
 
