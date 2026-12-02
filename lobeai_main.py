@@ -302,6 +302,23 @@ async def usage_summary(
     return get_usage_summary(granularity=request.granularity)
 
 
+@app.post("/api/admin/recharge-stats")
+async def recharge_stats(
+    admin_client: NewAPIClient = Depends(get_admin_client),
+):
+    """
+    【管理员】充值用户统计（按 key 累计充值分档，只读）
+
+    累计充值 = B 端 tokens 每个 key 的 remain_quota + used_quota
+    （等价 new-api 令牌页「剩余 + 已用」，也是用户侧展示的「累计充值」）。
+    档位硬编码在 services/RechargeStats.THRESHOLDS（4000 / 400，严格大于），
+    改档位同步 decisions.md D-056。排除表 data/excluded_emails.json 生效。
+    """
+    from services.RechargeStats import get_recharge_stats
+
+    return get_recharge_stats()
+
+
 @app.post("/api/admin/text")
 async def update_text(
     request: AdminTextUpdateRequest,
