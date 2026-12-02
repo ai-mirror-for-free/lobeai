@@ -1,0 +1,23 @@
+[Unit]
+Description=lobeai (门户注册/激活码/额度查询 :25141)
+Documentation=https://github.com/ai-mirror-for-free/lobeai
+After=network.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/lobeai
+Environment=PYTHONPATH=/root/lobeai
+Environment=PYTHONUNBUFFERED=1
+# 入口已从 main.py 改名 lobeai_main.py：与 claude_agent 的 main.py 区分，
+# 避免 `pkill -f "python main.py"` 这类宽匹配误杀（2026-12-02 事故）
+ExecStart=/root/miniforge3/envs/claude/bin/python3.12 lobeai_main.py
+Restart=always
+RestartSec=3
+# 曾经用 tmux 裸跑，日志只在终端里；转 systemd 后用 journalctl -u lobeai 查看
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lobeai
+
+[Install]
+WantedBy=multi-user.target
