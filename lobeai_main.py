@@ -209,22 +209,37 @@ async def batch_create_tokens(
     """
     【管理员】批量创建 NewAPI 令牌
 
-    根据套餐类型（data/api.json 中的 key）批量创建令牌，
+    按目标分组（A 端 new-api `UserUsableGroups` 除 default 外的组）批量创建令牌，
     输入人民币价格，通过汇率转为美元后计算额度。
-    支持自定义过期时间，默认90天。
 
     Args:
-        request: 包含数量、套餐类型、价格、过期时间的请求体
+        request: 包含数量、目标分组、价格的请求体
         admin_client: 自动注入的已认证管理员客户端
     """
     from services.BatchCreateTokens import batch_create_tokens as do_batch_create
 
     return do_batch_create(
         n=request.n,
-        package=request.package,
+        group=request.group,
         price=request.price,
         admin_client=admin_client,
     )
+
+
+@app.get("/api/admin/token-groups")
+async def token_groups(admin_client: NewAPIClient = Depends(get_admin_client)):
+    """
+    【管理员】可售卖分组列表（建 key 时的下拉来源）
+
+    真源 = A 端 oneapi.options 的 UserUsableGroups（剔除 default），
+    附带 GroupRatio 里的倍率便于后台展示。
+    """
+    from services.TokenGroups import list_sale_groups
+
+    groups = list_sale_groups()
+    if not groups:
+        raise HTTPException(status_code=503, detail="读取销售分组失败")
+    return {"status": True, "groups": groups}
 
 
 @app.post("/api/admin/activation-codes/stats")
@@ -476,6 +491,19 @@ async def query_quota(request: QuotaQueryRequest):
 
 
 # ==================== 体验接口 ====================
+
+
+@app.post("/api/experience/models")
+async def experience_models(request: ExperienceModelsRequest):
+    """
+    体验中心：按用户 key 收敛可用模型列表
+
+    转发 new-api `GET /v1/models`（TokenAuth）：返回的就是该 token 的
+    分组 + model_limits 过滤后的模型，不维护任何本地清单。
+    """
+    from services.TokenModels import list_models_for_token
+
+    return list_models_for_token(request.token)
 
 
 @app.post("/api/experience")

@@ -77,11 +77,15 @@ class AdminTextUpdateRequest(BaseModel):
 
 
 class BatchCreateTokensRequest(BaseModel):
-    """批量创建 NewAPI 令牌请求（仅管理员）"""
+    """批量创建 NewAPI 令牌请求（仅管理员）
+
+    2026-12 起「套餐」概念取消：直接选目标分组（A 端 new-api
+    `UserUsableGroups` 除 default 外的组），分组决定可用模型与倍率。
+    """
     username: Optional[str] = None
     password: Optional[str] = None
     n: int = Field(..., gt=0, le=100)           # 创建数量
-    package: str                                # 套餐类型 (claude/openai/gemini/image)
+    group: str                                  # 目标分组，如 "openrouter 原价" / "中转低价"
     price: float = Field(..., gt=0)             # 总价（人民币，额度计算时会转换为美元）
 
 
@@ -102,6 +106,11 @@ class ExperienceRequest(BaseModel):
     key: str    # 用户 API key (sk-xxx)
     model: str  # 模型名称
     text: str   # 用户输入的文本
+
+
+class ExperienceModelsRequest(BaseModel):
+    """体验中心模型列表请求（按 key 收敛）"""
+    token: str  # 用户 API key (sk-xxx)
 class InviteInfoRequest(BaseModel):
     """邀请信息查询请求"""
     email: EmailStr

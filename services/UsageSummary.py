@@ -4,8 +4,10 @@
 统计全部套餐的累计充值 + 累计消耗，统一人民币口径。
 
 数据源：
-- api 套餐:         server a new api oneapi.tokens WHERE group='api'
+- api 套餐:         server a new api oneapi.tokens WHERE group IN (销售分组)
                      充值 = Σ(remain_quota+used_quota)，消耗 = Σ used_quota
+                     （销售分组 = UserUsableGroups 除 default 外，当前是
+                     `openrouter 原价` / `中转低价`，运行时从库读，新增分组自动生效）
 - claude code 套餐: server_b /billing/consumption（HTTP 直连，同一 SQL 出
                      充值/消耗，排除表邮箱剔除）
 
@@ -25,8 +27,11 @@ granularity:
 
 api 套餐口径（2026-11-25 起，见 decisions.md D-035）：
   - **只展示，不计入合计**：api 行仍出现在 by_plan（数据源 A 端 oneapi.tokens
-    group='api'，Σ(remain+used) / Σ used），但 summary 与 by_week/by_month 分桶
+    的销售分组，Σ(remain+used) / Σ used），但 summary 与 by_week/by_month 分桶
     **不含 api**。
+  - 分组口径（2026-12，见 D-064）：从写死的 `group='api'` 改成「销售分组集合」
+    （`UserUsableGroups` 除 `default`，当前 `openrouter 原价` + `中转低价`）。
+    new-api 侧把 `api` 分组拆成两个真分组后，单串硬编码会让统计直接归零。
   - 理由：api 套餐 token 全部挂在管理员账号（批量建 key 机制），无法区分
     「自用测试」与「卖给客户」，且与激活码（claude code 专属）口径无关；
     计入合计会让「充值 vs 激活码充值」永远差一笔 api 金额。
@@ -168,22 +173,54 @@ def _query_buckets(db, sql: str, params: tuple = ()) -> dict:
     return {str(r[0]): int(r[1]) for r in rows}
 
 
+def _sale_groups() -> list[str]:
+    """当前销售分组 key 列表（UserUsableGroups 除 default）
+
+    读不到/为空时返回 []，调用方应给出 0 值而不是猜一个分组名。
+    """
+    from services.TokenGroups import list_sale_groups
+
+    try:
+        return [g["key"] for g in list_sale_groups()]
+    except Exception as e:
+        logger.error(f"[usage-summary] 读取销售分组失败: {e}")
+        return []
+
+
 def _api_stats(db, granularity: str) -> dict:
     """api 套餐：充值 = Σ(remain_quota+used_quota) tokens；消耗 = Σ used_quota tokens
 
     充值与消耗同源 tokens 表（口径对称，消耗 ≤ 充值，不受日志清理影响）。
     api 无累加充值（一次充值一个 token），created_time 即入账时间，
     分桶按 tokens.created_time（int64 秒）。
+
+    分组口径（2026-12）：从 `group='api'` 改为「销售分组集合」—— new-api 侧把
+    api 分组拆成 `openrouter 原价` / `中转低价`，单串硬编码会让统计直接归零。
     """
+    groups = _sale_groups()
+    if not groups:
+        logger.error("[usage-summary] 无销售分组，api 行按 0 输出")
+        return {
+            "total_recharged": 0,
+            "total_consumed": 0,
+            "recharged_buckets": {},
+            "consumed_buckets": {},
+            "groups": [],
+        }
+
+    where = '"group" = ANY(%s) AND deleted_at IS NULL'
+    params = (groups,)
+
     total_recharged = _query_total(
         db,
         "SELECT COALESCE(SUM(remain_quota + used_quota), 0) FROM tokens "
-        'WHERE "group" = \'api\' AND deleted_at IS NULL',
+        f"WHERE {where}",
+        params,
     )
     total_consumed = _query_total(
         db,
-        'SELECT COALESCE(SUM(used_quota), 0) FROM tokens '
-        'WHERE "group" = \'api\' AND deleted_at IS NULL',
+        f"SELECT COALESCE(SUM(used_quota), 0) FROM tokens WHERE {where}",
+        params,
     )
 
     bucket_expr = None
@@ -200,13 +237,15 @@ def _api_stats(db, granularity: str) -> dict:
             db,
             f"SELECT {bucket_expr}, "
             f"COALESCE(SUM(remain_quota + used_quota), 0) FROM tokens "
-            f'WHERE "group" = \'api\' AND deleted_at IS NULL GROUP BY 1 ORDER BY 1',
+            f"WHERE {where} GROUP BY 1 ORDER BY 1",
+            params,
         )
         consumed_buckets = _query_buckets(
             db,
             f"SELECT {bucket_expr}, "
-            f'COALESCE(SUM(used_quota), 0) FROM tokens '
-            f'WHERE "group" = \'api\' AND deleted_at IS NULL GROUP BY 1 ORDER BY 1',
+            f"COALESCE(SUM(used_quota), 0) FROM tokens "
+            f"WHERE {where} GROUP BY 1 ORDER BY 1",
+            params,
         )
 
     return {
@@ -214,6 +253,7 @@ def _api_stats(db, granularity: str) -> dict:
         "total_consumed": total_consumed,
         "recharged_buckets": {k: float(v) for k, v in recharged_buckets.items()},
         "consumed_buckets": {k: float(v) for k, v in consumed_buckets.items()},
+        "groups": groups,
     }
 
 
@@ -393,6 +433,8 @@ def get_usage_summary(granularity: str = "") -> dict:
         "type": API,
         "total_recharged": round(_quota_to_rmb(api["total_recharged"], rate)),
         "total_consumed": _quota_to_rmb(api["total_consumed"], rate),
+        # 本次统计覆盖的销售分组（2026-12 起可能不止一个，后台展示/排障用）
+        "groups": api.get("groups", []),
     }
     cc_consumed_rmb = _quota_to_rmb(cc["total_consumed"], rate)
     # tokens 口径全量（扣邀请返利/排除表后）——用于反算「其他来源」

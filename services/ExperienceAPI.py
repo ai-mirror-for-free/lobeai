@@ -9,21 +9,30 @@ import os
 import re
 import requests
 from tools.ConfigManager import get_env
-from tools.LoadApiConfig import get_image_models
 from tools.LoggerManager import LoggerManager
 
 logger = LoggerManager(log_file="experience_api.log")
 
+# 图片模型集合（2026-12 起不再依赖 data/api.json 的 image 套餐：套餐概念已取消）
+# 判定仍以「名字含 image」为主，这里只是把历史售卖过的图片模型显式列出兜底。
+KNOWN_IMAGE_MODELS = {
+    "gpt-5.4-image-2",
+    "gpt-image-1",
+    "gpt-5-image",
+    "gpt-5-image-mini",
+    "gemini-3-pro-image",
+    "gemini-3-pro-image-preview",
+    "gemini-3.1-flash-image-preview",
+    "gemini-3.1-flash-lite-image",
+}
+
 
 def is_image_model(model: str) -> bool:
-    """判断是否为图片模型（从 api.json 动态读取）"""
-    image_models = get_image_models()
-    if model in image_models:
+    """判断是否为图片模型（显式名单 + 名字含 image）"""
+    name = (model or "").lower()
+    if model in KNOWN_IMAGE_MODELS:
         return True
-    # 模糊匹配：包含 image 关键字
-    if "image" in model.lower():
-        return True
-    return False
+    return "image" in name
 
 
 def _extract_image_from_response(data: dict) -> dict:
