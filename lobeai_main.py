@@ -6,7 +6,6 @@ from tools.LoggerManager import LoggerManager
 from tools.RequestVaild import *
 from tools.VerifyAdmin import get_admin_client, _check_admin_credentials
 from tools.AdminTokenManager import issue_token, TOKEN_TTL, verify_token
-from middleware.ProtectionMiddleware import ProtectionMiddleware
 
 # 初始化 FastAPI 应用
 app = FastAPI(title="LobeAI API", version="1.0.0")
@@ -14,8 +13,9 @@ loggre = LoggerManager()
 
 # ==================== 中间件 ====================
 
-# 防护中间件（拦截扫描器）
-app.add_middleware(ProtectionMiddleware)
+# 原 ProtectionMiddleware（任意 404 即封该 IP 1 小时）已于 2026-12-04 移除：
+# A 端 UFW 只放行 Cloudflare 回源网段访问 80/443，IP+端口直连与扫描已进不来；
+# 而这层会把正常用户的误点/失效链接放大成「整站 API 挂 1 小时」（见 decisions D-070）。
 
 # CORS
 app.add_middleware(

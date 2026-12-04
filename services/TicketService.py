@@ -120,8 +120,10 @@ def _fetch_owned(cur, email: str, ticket_id: int, for_update: bool = False) -> d
     """取用户自己的工单。
 
     不存在 -> 404；已被用户移除 -> **410**（不是 404）。
-    原因：lobeai 的 ProtectionMiddleware 把任何 404 当成扫描行为，直接封该 IP 1 小时。
-    用户点开自己已移除的工单是正常行为，绝不能用 404。
+    原因：410 语义更准（资源曾经存在、已被本人撤销），前端能据此直接提示
+    「该工单已撤销」，不必和「压根没这条工单」混在一起。
+    （历史：2026-12 前 lobeai 的 ProtectionMiddleware 曾把任何 404 当成扫描行为
+    封该 IP 1 小时；该中间件已于 2026-12-04 移除，见 decisions D-070。）
     """
     sql = "SELECT * FROM ticket.tickets WHERE id = %s AND user_email = %s"
     if for_update:
