@@ -66,17 +66,8 @@ def _iso(dt) -> str | None:
     return str(dt)
 
 
-def allowed_emails() -> set[str]:
-    raw = get_config("tickets.allowed_emails", []) or []
-    return {str(e).strip().lower() for e in raw if str(e).strip()}
-
-
 def is_enabled() -> bool:
     return bool(get_config("tickets.enabled", False))
-
-
-def is_allowed(email: str) -> bool:
-    return email.strip().lower() in allowed_emails()
 
 
 def poll_settings(mode: str = "user") -> dict:
@@ -107,11 +98,14 @@ def poll_settings(mode: str = "user") -> dict:
     }
 
 
-def require_allowed(email: str) -> None:
+def require_enabled() -> None:
+    """全量开放后唯一的门禁：tickets.enabled 总开关。
+
+    白名单（tickets.allowed_emails / is_allowed）已于 2026-12-04 取消，
+    所有登录用户都可用；总开关只为紧急止血保留（关闭时前端展示"维护中"）。
+    """
     if not is_enabled():
-        raise TicketError("反馈功能暂未开放", 403)
-    if not is_allowed(email):
-        raise TicketError("反馈功能当前为内测，暂未对你的账号开放", 403)
+        raise TicketError("反馈功能维护中，暂未开放", 403)
 
 
 def _int(value, default: int, low: int, high: int) -> int:
@@ -173,11 +167,11 @@ def _attachment_row(row: dict) -> dict:
     }
 
 
-# ─── 入口信息（灰度判定 + 未读红点）──────────────────────────────────
+# ─── 入口信息（总开关 + 未读红点）────────────────────────────────────
 
 def entry_info(email: str) -> dict:
-    """前端据此决定是否显示反馈入口。非白名单也返回 200，只是 enabled=False。"""
-    if not is_enabled() or not is_allowed(email):
+    """前端据此决定是否显示反馈入口。总开关关闭时返回 200 + enabled=False（前端展示维护中）。"""
+    if not is_enabled():
         return {"enabled": False, "unread": 0, "email": email, "poll_seconds": poll_settings("user")}
     with ticket_cursor() as cur:
         cur.execute(
@@ -344,7 +338,7 @@ def _save_attachments(cur, ticket_id: int, message_id: int, role: str,
 def create_ticket(email: str, username: str, category: str, subject: str,
                   content: str, files: list[tuple[str, str | None, bytes]],
                   contact_email: str = "", activation_code: str = "") -> dict:
-    require_allowed(email)
+    require_enabled()
 
     category = (category or "other").strip()
     if category not in CATEGORIES:
@@ -421,7 +415,7 @@ def create_ticket(email: str, username: str, category: str, subject: str,
 
 def add_message(email: str, ticket_id: int, content: str,
                 files: list[tuple[str, str | None, bytes]]) -> dict:
-    require_allowed(email)
+    require_enabled()
     content = (content or "").strip()
     if not content and not files:
         raise TicketError("请输入内容或上传附件")
@@ -484,7 +478,7 @@ def add_message(email: str, ticket_id: int, content: str,
 # ─── 关闭 ────────────────────────────────────────────────────────────
 
 def close_ticket(email: str, ticket_id: int) -> dict:
-    require_allowed(email)
+    require_enabled()
     with ticket_cursor() as cur:
         row = _fetch_owned(cur, email, ticket_id, for_update=True)
         if row["status"] == "closed":
@@ -507,7 +501,7 @@ def delete_ticket(email: str, ticket_id: int) -> dict:
     行为：打 user_deleted_at 时间戳 → 用户侧列表/详情/追评立即不可见，
     管理员后台仍能看到该工单并标记「用户已移除」。
     """
-    require_allowed(email)
+    require_enabled()
     with ticket_cursor() as cur:
         # 先确认归属与可见性：已移除的工单给 410（不能 404，否则封 IP）
         row = _fetch_owned(cur, email, ticket_id, for_update=True)

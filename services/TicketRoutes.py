@@ -94,7 +94,7 @@ async def _read_uploads(files: list[UploadFile] | None) -> list[tuple[str, str |
 
 @router.get("/tickets/entry")
 async def api_tickets_entry(request: Request):
-    """灰度入口：{enabled, unread, email}；非白名单返回 200 + enabled=false。"""
+    """入口信息：{enabled, unread, email}；总开关关闭时返回 200 + enabled=false。"""
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
         data = await run_in_threadpool(TicketService.entry_info, ctx.email)
@@ -109,7 +109,7 @@ async def api_tickets_entry(request: Request):
 async def api_tickets_list(request: Request, page: int = 1, size: int = 20):
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         data = await run_in_threadpool(TicketService.list_tickets, ctx.email, page, size)
         return _ok(data)
     except (TicketError, TicketAuthError) as e:
@@ -130,7 +130,7 @@ async def api_tickets_create(
 ):
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         uploads = await _read_uploads(files)
         data = await run_in_threadpool(
             TicketService.create_ticket,
@@ -148,7 +148,7 @@ async def api_tickets_create(
 async def api_tickets_detail(request: Request, ticket_id: int):
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         data = await run_in_threadpool(TicketService.get_ticket, ctx.email, ticket_id)
         return _ok(data)
     except (TicketError, TicketAuthError) as e:
@@ -166,7 +166,7 @@ async def api_tickets_add_message(
 ):
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         uploads = await _read_uploads(files)
         data = await run_in_threadpool(
             TicketService.add_message, ctx.email, ticket_id, content, uploads
@@ -182,7 +182,7 @@ async def api_tickets_add_message(
 async def api_tickets_close(request: Request, ticket_id: int):
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         data = await run_in_threadpool(TicketService.close_ticket, ctx.email, ticket_id)
         return _ok(data, "工单已关闭")
     except (TicketError, TicketAuthError) as e:
@@ -196,7 +196,7 @@ async def api_tickets_delete(request: Request, ticket_id: int):
     """用户撤销并删除（撤销/删除合并为一个操作）：用户侧不可见，管理员仍可见。"""
     try:
         ctx = await run_in_threadpool(resolve_user, _auth_header(request))
-        TicketService.require_allowed(ctx.email)
+        TicketService.require_enabled()
         data = await run_in_threadpool(TicketService.delete_ticket, ctx.email, ticket_id)
         return _ok(data, "已移除，该工单不再显示")
     except (TicketError, TicketAuthError) as e:

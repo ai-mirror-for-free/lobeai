@@ -77,10 +77,10 @@ def _get_yaml(path: str, default=None):
 
 
 def get_config(path: str, default=None):
-    """读取 yaml 任意点分路径的非密钥配置（如 'tickets.allowed_emails'）。
+    """读取 yaml 任意点分路径的非密钥配置（如 'tickets.retention_days'）。
 
     get_env 只覆盖 _ENV_TO_YAML_PATH 白名单里的标量项；列表/数值型配置
-    （工单灰度名单、大小限制等）走这个函数。密钥仍然只允许从 env 读。
+    （工单保留天数、大小限制等）走这个函数。密钥仍然只允许从 env 读。
     """
     return _get_yaml(path, default)
 
