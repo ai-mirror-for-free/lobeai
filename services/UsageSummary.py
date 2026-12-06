@@ -25,10 +25,17 @@ granularity:
   - month   额外返回按自然月分桶（YYYY-MM）
   - week    额外返回按自然周分桶（YYYY-MM-DD）
 
-api 套餐口径（2026-11-25 起，见 decisions.md D-035）：
+api 套餐口径（2026-11-25 起，见 decisions.md D-035；2026-12-06 D-074 修正）：
   - **只展示，不计入合计**：api 行仍出现在 by_plan（数据源 A 端 oneapi.tokens
     的销售分组，Σ(remain+used) / Σ used），但 summary 与 by_week/by_month 分桶
     **不含 api**。
+  - **只算「已售出」的 key**（D-074）：WHERE 增加 `used_quota > 0`。
+    批量建出来还没卖掉的库存 key（`used_quota = 0`）不计入充值 —— 实测 2026-12-06
+    线上 32 个 key 中 29 个是预售库存，占 api 面值 88%（¥6,424 / ¥7,260），
+    不剔除的话 api 行等于把「仓库里的货」当收入。库存明细见
+    `services/ApiKeyPresaleStats.py`（后台「激活码统计 → api 统计」tab）。
+    已知偏差：卖出去但客户一次没用过的 key 无法与库存区分，会被少算。
+  - 已删除（`deleted_at IS NOT NULL`）的 key 不算：删 key = 作废，不进收入口径。
   - 分组口径（2026-12，见 D-064）：从写死的 `group='api'` 改成「销售分组集合」
     （`UserUsableGroups` 除 `default`，当前 `openrouter 原价` + `中转低价`）。
     new-api 侧把 `api` 分组拆成两个真分组后，单串硬编码会让统计直接归零。
@@ -60,6 +67,9 @@ api 套餐口径（2026-11-25 起，见 decisions.md D-035）：
   - 注意：该字段与 recharged（tokens 按 created_time 分桶）是两个独立口径，
     续费累加不改 tokens.created_time，两者可能落在不同桶，因此不参与
     recharged 求和，仅作为「激活码核销金额」对照值。
+  - **只统计 `plan_level = 'claude code'`**（D-074）：同一张 activation_codes 表
+    还存图片站积分码（`plan_level='image'`，`quota` 字段承载的是**积分数量**而不是
+    额度），不过滤会被当额度折算污染激活码金额。图片码本轮不参与任何统计。
   - 该口径**不校验 B 端 token 是否还存在**（跨库校验需要 server_b 新增接口，
     2026-11-25 评估后放弃）：已注销账号的残留码行由 user-cleanup 技能负责
     整行删除（见 .agents/skills/user-cleanup/references/pitfalls.md §1b）。
@@ -196,6 +206,10 @@ def _api_stats(db, granularity: str) -> dict:
 
     分组口径（2026-12）：从 `group='api'` 改为「销售分组集合」—— new-api 侧把
     api 分组拆成 `openrouter 原价` / `中转低价`，单串硬编码会让统计直接归零。
+
+    已售出口径（D-074，2026-12-06）：只算 `used_quota > 0` 的 key。批量建出来
+    还没卖掉的库存 key（`used_quota = 0`）不计入充值，否则 api 行把「仓库里的货」
+    当收入（实测占 api 面值 88%）。库存明细走 ApiKeyPresaleStats（后台 api 统计 tab）。
     """
     groups = _sale_groups()
     if not groups:
@@ -208,7 +222,9 @@ def _api_stats(db, granularity: str) -> dict:
             "groups": [],
         }
 
-    where = '"group" = ANY(%s) AND deleted_at IS NULL'
+    # D-074：只统计「已售出」的 key（used_quota > 0）；批量预建未卖出的库存
+    # key 不算充值（实测占 api 面值 88%），库存统计走 ApiKeyPresaleStats。
+    where = '"group" = ANY(%s) AND deleted_at IS NULL AND used_quota > 0'
     params = (groups,)
 
     total_recharged = _query_total(
@@ -248,6 +264,10 @@ def _api_stats(db, granularity: str) -> dict:
             params,
         )
 
+    logger.info(
+        f"[usage-summary] api 已售出口径 groups={groups} "
+        f"recharged_quota={total_recharged} consumed_quota={total_consumed}"
+    )
     return {
         "total_recharged": total_recharged,
         "total_consumed": total_consumed,
@@ -319,7 +339,9 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
     else:
         return {}
 
-    where = "used_at IS NOT NULL"
+    # D-074：只统计 claude code 码；同表还有 plan_level='image' 的图片站积分码
+    # （quota = 积分数量），不排除会被当额度折算污染金额。
+    where = "used_at IS NOT NULL AND plan_level = 'claude code'"
     params: list = []
     if excluded:
         placeholders = ",".join(["%s"] * len(excluded))
@@ -357,7 +379,8 @@ def _activation_code_total(db, excluded: list, rate: float | None = None) -> int
     仅取总额（不分桶），供 by_plan 的「claude code 充值」行使用。
     失败返回 0，不影响主统计。
     """
-    where = "used_at IS NOT NULL"
+    # D-074：与分桶同口径，只统计 claude code 码（排除图片站积分码）
+    where = "used_at IS NOT NULL AND plan_level = 'claude code'"
     params: list = []
     if excluded:
         placeholders = ",".join(["%s"] * len(excluded))

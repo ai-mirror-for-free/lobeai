@@ -302,6 +302,23 @@ async def get_activation_codes_stats(
     }
 
 
+@app.get("/api/admin/api-keys/stats")
+async def get_api_keys_stats(
+    admin_client: NewAPIClient = Depends(get_admin_client),
+):
+    """
+    【管理员】api key 按面额统计（只读，后台「激活码统计 → api 统计」tab）
+
+    口径（decisions.md D-074）：数据源 A 端 oneapi.tokens 销售分组；
+    `used_quota > 0` = 已售出，`used_quota = 0` = 预售未售出库存；
+    `deleted_at` 非空的不算。与 /api/admin/usage-summary 的 api 行同源
+    （那边的累计充值 == 本接口 summary.sold_rmb）。
+    """
+    from services.ApiKeyPresaleStats import get_api_key_stats
+
+    return get_api_key_stats()
+
+
 @app.post("/api/admin/usage-summary")
 async def usage_summary(
     request: UsageSummaryRequest,
