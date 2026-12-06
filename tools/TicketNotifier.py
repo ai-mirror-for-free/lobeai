@@ -1,7 +1,7 @@
 """gotify 通知：新工单 / 用户追问时推给管理员
 
 约定：
-- 只在 tickets.enabled 且 gotify.enabled 且有 token 时生效；任何失败只写日志，**绝不阻断建单/留言**。
+- 只在 gotify.enabled 且有 token 时生效（D-073 起工单开关 tickets.enabled 已删除）；任何失败只写日志，**绝不阻断建单/留言**。
 - 发送放在 daemon 线程里，避免 gotify 慢/挂掉拖慢接口响应。
 - token 在 config.yaml 里以**密文**存放（ENCRYPTION_KEY 加密，见 tools/password_encryption.py），不落明文。
 - 强度：单个 app 就够，强调程度由消息 priority 决定（0 静音级 / 5 正常 / 10 高强调）。
@@ -88,7 +88,8 @@ def _client_token(name: str = "") -> str:
 
 
 def enabled() -> bool:
-    return bool(get_config("tickets.enabled", True)) and bool(get_config("gotify.enabled", False))
+    # D-073：票务开关 tickets.enabled 已删除，通知只认 gotify.enabled
+    return bool(get_config("gotify.enabled", False))
 
 
 def _base_url() -> str:

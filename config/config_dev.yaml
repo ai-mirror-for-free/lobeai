@@ -48,8 +48,7 @@ server_b:
 # --- 工单 / 反馈（全量开放）---
 # dev 把工单表指向本机 pg-claude-dev 容器（127.0.0.1:2544），**不碰线上库**
 tickets:
-  # 全量开放，与线上一致：enabled 是唯一门禁
-  enabled: true
+  # 全量开放，与线上一致（D-073：不再有 tickets.enabled 开关）
   db_host: "127.0.0.1"
   db_port: 2544
   db_name: "claude_agent"

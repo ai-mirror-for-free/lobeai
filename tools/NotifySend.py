@@ -21,8 +21,9 @@ lobeai 监听 0.0.0.0:25141 且对外有反代，内部接口必须再设计一�
 `/etc/claude-agent/encryption.key`（唯一真源，2026-11-30 D-052 起 env 已废弃，
 线上脚本不必再 export）。
 
-**不能直接用 TicketNotifier._send()**：它的 `enabled()` 同时被 `tickets.enabled` 门控，
-关掉工单会把系统监控一起静默。这里只认 `gotify.enabled`，且为 false 时**明确报错退出**
+**不能直接用 TicketNotifier._send()**：它默认用于工单通知、消息格式与 target app 都是工单语义。
+这里只认 `gotify.enabled`（D-073 后工单开关已删除，两边门禁一致，但仍不复用 _send 的格式），
+且为 false 时**明确报错退出**
 （不静默成功），避免"以为在监控、其实一条没推"。
 
 用法
