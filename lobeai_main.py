@@ -570,15 +570,12 @@ async def admin_account_purges(limit: int = 200,
     让页面直接显示红色而不是空白（403/503 区分清楚）。
     """
     from fastapi.responses import JSONResponse
-    from services.EmailBlacklist import admin_overview
+    from services.EmailBlacklist import admin_overview, logger as bl_logger
 
     try:
         return admin_overview(limit=max(1, min(int(limit or 200), 1000)))
     except Exception as exc:  # noqa: BLE001
-        from tools.LoggerManager import LoggerManager
-        LoggerManager(log_file="email_blacklist.log").error(
-            f"[blacklist] admin_overview failed: {exc}"
-        )
+        bl_logger.error(f"[blacklist] admin_overview failed: {exc}")
         return JSONResponse(
             status_code=503,
             content={"error": "audit_tables_unavailable", "message": str(exc)[:300]},

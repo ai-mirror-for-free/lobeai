@@ -27,15 +27,16 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 import psycopg2
 import psycopg2.extras
 
 from tools.ConfigManager import get_config, get_env
-from tools.LoggerManager import LoggerManager
 from tools.password_encryption import get_decrypted_password
 
 DB_SCHEMA = "audit"
@@ -43,7 +44,25 @@ DB_SCHEMA = "audit"
 STRUCTURAL_PGCODES = {"42P01", "3F000", "42501"}
 _QUERY_TIMEOUT_MS = 3000
 
-logger = LoggerManager(log_file="email_blacklist.log")
+# 独立日志文件（不用 lobeai 的 LoggerManager）：后者是单例 "AppLogger"，不管传什么
+# log_file 实际都写进第一个实例的文件（见 tools/NotifySend.py 同类说明），
+# 而闸门的拦截/失效记录是安全审计项，必须能按文件 grep（D-075 复查指标）。
+_LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
+
+
+def _build_logger() -> logging.Logger:
+    log = logging.getLogger("email_blacklist")
+    if not log.handlers:
+        _LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = logging.FileHandler(_LOG_DIR / "email_blacklist.log", encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)
+        log.propagate = False
+    return log
+
+
+logger = _build_logger()
 
 # 结构类告警节流：1 小时最多推一次 gotify（D-075 Q18）
 _ALERT_INTERVAL_SECS = 3600
@@ -84,7 +103,7 @@ def email_canon(email: str) -> Optional[str]:
     local, _, domain = e.partition("@")
     if domain not in ("gmail.com", "googlemail.com"):
         return None
-    local = local.split("+", 1)[0].replace(".", "")
+    local = local.strip().split("+", 1)[0].replace(".", "")
     return f"{local}@gmail.com" if local else None
 
 
