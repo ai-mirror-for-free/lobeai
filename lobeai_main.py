@@ -55,6 +55,15 @@ async def send_verification_code(request: SendVerificationCodeRequest):
     )
 
     email = request.email
+
+    # 永久黑名单闸门 #1（D-075）：销号过的邮箱连验证码都不发——
+    # 一是省邮件额度，二是不给攻击者「邮箱还能收码」的暗示。
+    from services.EmailBlacklist import check_email as _blacklist_check
+    if _blacklist_check(email) == "banned":
+        loggre.warning(f"[blacklist] send-verification-code blocked email={email}")
+        # 文案与注册/登录一致，不透露原因（避免据此调整策略）
+        return {"message": "该邮箱已被限制注册，如有疑问请联系客服"}
+
     if is_known_bounced(email):
         loggre.warning(f"该邮箱此前已确认退信，拒绝发送: {email}")
         return {"message": "发送失败: 该邮箱不存在或无法接收邮件，请检查邮箱地址"}
@@ -540,8 +549,40 @@ async def experience(request: ExperienceRequest):
 
 @app.get("/health")
 async def health_check():
-    """健康检查端点"""
-    return {"status": "healthy"}
+    """健康检查端点
+
+    blacklist 字段（D-075）：ok / table_missing / conn_error。
+    audit 表缺失时闸门是 fail-open 的（注册正常、黑名单形同虚设），
+    所以必须在这里暴露状态，避免「以为在拦、其实没拦」。
+    """
+    from services.EmailBlacklist import health as _blacklist_health
+
+    return {"status": "healthy", "blacklist": _blacklist_health()}
+
+
+@app.get("/api/admin/account-purges")
+async def admin_account_purges(limit: int = 200,
+                             admin_client: NewAPIClient = Depends(get_admin_client)):
+    """【管理员】销号审计 + 永久黑名单（home-admin「统计 → 销号与黑名单」）
+
+    只读，无删除/解封入口（D-075 Q14：没有解封路径）。
+    返回 checks（一致性自检）+ purges + blacklist；表缺失时返回 503，
+    让页面直接显示红色而不是空白（403/503 区分清楚）。
+    """
+    from fastapi.responses import JSONResponse
+    from services.EmailBlacklist import admin_overview
+
+    try:
+        return admin_overview(limit=max(1, min(int(limit or 200), 1000)))
+    except Exception as exc:  # noqa: BLE001
+        from tools.LoggerManager import LoggerManager
+        LoggerManager(log_file="email_blacklist.log").error(
+            f"[blacklist] admin_overview failed: {exc}"
+        )
+        return JSONResponse(
+            status_code=503,
+            content={"error": "audit_tables_unavailable", "message": str(exc)[:300]},
+        )
 
 
 # ==================== Tavily key 池管理（独立模块，见 services/TavilyKeyAdmin.py）====================

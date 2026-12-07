@@ -24,6 +24,17 @@ logger = LoggerManager(log_file="user_manager.log")
 def main_register_user(
     username: str, password: str, email: str, verification_code: str, aff_code=None
 ):
+    # 永久黑名单闸门 #2（D-075，权威拦截点）：销号过的邮箱禁止再次注册，
+    # 含 gmail 别名归一（a.b+c@gmail.com 与 ab@gmail.com 视为同一人）。
+    # 放这里而不是路由层：任何将来新增的注册入口都会经过此函数。
+    from services.EmailBlacklist import check_email as _blacklist_check
+    if _blacklist_check(email) == "banned":
+        logger.warning(f"[blacklist] register rejected email={email} username={username}")
+        return {
+            "success": False,
+            "message": "该邮箱已被限制注册，如有疑问请联系客服",
+        }
+
     # 邀请码前置校验（复用 new-api aff_code，邀请者必须已充值走 server_b 同口径）
     aff_code = (aff_code or "").strip() if isinstance(aff_code, str) else aff_code
     inviter = None
