@@ -1,6 +1,7 @@
 import requests
 from fastapi import FastAPI, Depends, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 from services.NewAPIClient import NewAPIClient
 from tools.LoggerManager import LoggerManager
 from tools.RequestVaild import *
@@ -399,6 +400,43 @@ async def get_text(key: str):
 
     return data
 
+
+
+# ==================== 公告管理（多条 CRUD，D-087）====================
+
+@app.get("/api/admin/announcements")
+async def admin_list_announcements(admin_client: NewAPIClient = Depends(get_admin_client)):
+    """【管理员】读取 new-api 当前公告列表（真源，含排期中未发布的条目）"""
+    from services.AnnouncementAdmin import get_announcements
+
+    try:
+        data = await run_in_threadpool(get_announcements, admin_client)
+    except Exception as e:
+        loggre.error(f"读取公告失败: {e}")
+        raise HTTPException(status_code=502, detail=f"读取公告失败: {e}")
+    return data
+
+
+@app.post("/api/admin/announcements")
+async def admin_save_announcements(
+    request: AdminAnnouncementsRequest,
+    admin_client: NewAPIClient = Depends(get_admin_client)
+):
+    """【管理员】整体保存公告列表 / 总开关（多条增删改一次提交）"""
+    from services.AnnouncementAdmin import (
+        AnnouncementValidationError, save_announcements,
+    )
+
+    try:
+        data = await run_in_threadpool(
+            save_announcements, admin_client, request.items, request.enabled
+        )
+    except AnnouncementValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        loggre.error(f"保存公告失败: {e}")
+        raise HTTPException(status_code=502, detail=f"保存公告失败: {e}")
+    return data
 
 
 # ==================== 邀请系统 ====================
