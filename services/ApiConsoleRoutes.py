@@ -213,8 +213,40 @@ def register_api_console_routes(app: "FastAPI") -> None:
         return _wrap(ApiKeyProxy.reveal_key, email, key_id)
 
     @app.get("/api/v2/logs")
-    def logs(page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200), email: str = Depends(current_email)):
-        return _wrap(ApiKeyProxy.list_logs, email, page, size)
+    def logs(
+        page: int = Query(1, ge=1),
+        size: int = Query(50, ge=1, le=100),
+        type: int | None = Query(None),
+        start: int | None = Query(None),
+        end: int | None = Query(None),
+        model: str = Query(""),
+        token: str = Query(""),
+        group: str = Query(""),
+        email: str = Depends(current_email),
+    ):
+        """用量日志：时间范围 / 模型 / 令牌 / 分组 筛选（参数与 new-api 同名）。"""
+        return _wrap(
+            ApiKeyProxy.list_logs,
+            email,
+            page,
+            size,
+            type,
+            start,
+            end,
+            model,
+            token,
+            group,
+        )
+
+    @app.get("/api/v2/logs/stat")
+    def logs_stat(
+        type: int = Query(2),
+        start: int | None = Query(None),
+        end: int | None = Query(None),
+        email: str = Depends(current_email),
+    ):
+        """时间范围内的用量 / RPM / TPM 汇总（日志页顶部 chips）。"""
+        return _wrap(ApiKeyProxy.self_stat, email, type, start, end)
 
     @app.get("/api/v2/keys/today-usage")
     def keys_today_usage(email: str = Depends(current_email)):

@@ -163,12 +163,50 @@ def list_groups(email: str) -> dict:
     return _call(email, "GET", "/api/user/self/groups")
 
 
-def list_logs(email: str, page: int = 1, size: int = 50) -> dict:
-    return _call(email, "GET", "/api/log/self", params={"p": page, "size": size})
+def list_logs(
+    email: str,
+    page: int = 1,
+    size: int = 50,
+    log_type: int | None = None,
+    start: int | None = None,
+    end: int | None = None,
+    model_name: str = "",
+    token_name: str = "",
+    group: str = "",
+) -> dict:
+    """`GET /api/log/self` —— 用量日志（支持时间范围 / 模型 / 令牌 / 分组筛选）。
+
+    参数名与 new-api 一致：`p`、`page_size`、`type`、`start_timestamp`、`end_timestamp`、
+    `model_name`、`token_name`、`group`（见 controller/log.go:logFilterFromQuery）。
+    """
+    params: dict = {"p": page, "page_size": size}
+    if log_type:
+        params["type"] = log_type
+    if start:
+        params["start_timestamp"] = start
+    if end:
+        params["end_timestamp"] = end
+    if model_name:
+        params["model_name"] = model_name
+    if token_name:
+        params["token_name"] = token_name
+    if group:
+        params["group"] = group
+    return _call(email, "GET", "/api/log/self", params=params)
 
 
-def self_stat(email: str) -> dict:
-    return _call(email, "GET", "/api/log/self/stat")
+def self_stat(
+    email: str, log_type: int | None = 2, start: int | None = None, end: int | None = None
+) -> dict:
+    """`GET /api/log/self/stat` —— 时间范围内的用量/RPM/TPM 汇总。"""
+    params: dict = {}
+    if log_type:
+        params["type"] = log_type
+    if start:
+        params["start_timestamp"] = start
+    if end:
+        params["end_timestamp"] = end
+    return _call(email, "GET", "/api/log/self/stat", params=params)
 
 
 def today_usage_by_key(email: str) -> dict:
