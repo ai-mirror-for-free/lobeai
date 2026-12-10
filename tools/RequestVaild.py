@@ -15,6 +15,7 @@ class RegisterRequest(BaseModel):
     password: str
     email: EmailStr
     verification_code: str
+    # D-098：邀请码系统已下线，字段仅为兼容旧前端缓存 JS 保留，服务端忽略
     aff_code: Optional[str] = None
 
 
@@ -111,24 +112,6 @@ class ExperienceRequest(BaseModel):
 class ExperienceModelsRequest(BaseModel):
     """体验中心模型列表请求（按 key 收敛）"""
     token: str  # 用户 API key (sk-xxx)
-class InviteInfoRequest(BaseModel):
-    """邀请信息查询请求"""
-    email: EmailStr
-
-class InviteCodeRequest(BaseModel):
-    """查询用户邀请码（已废弃，请用 /api/invite/info）"""
-    email: EmailStr
-
-class InviteRewardsRequest(BaseModel):
-    """查询用户累计返利（已废弃，请用 /api/invite/info）"""
-    email: EmailStr
-
-
-class InviteStatsRequest(BaseModel):
-    """邀请统计 + 套利排查请求（仅管理员）"""
-    include_excluded: bool = False  # 是否包含排除名单（测试号等）的绑定
-
-
 class ActivationCodeLookupRequest(BaseModel):
     """激活码反查使用邮箱请求（仅管理员）
 

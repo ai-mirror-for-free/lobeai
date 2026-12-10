@@ -102,7 +102,6 @@ async def register_user(request: RegisterRequest):
         password=request.password,
         email=request.email,
         verification_code=request.verification_code,
-        aff_code=request.aff_code,
     )
     # 业务拒绝（邀请码不符合条件/用户名已存在等）返回 400，
     # 前端对 4xx 有现成的错误展示逻辑，避免 200+success:false 被误当成功
@@ -383,40 +382,6 @@ async def get_text(key: str):
 
     return data
 
-
-
-# ==================== 邀请系统 ====================
-
-@app.post("/api/invite/info")
-async def invite_info(request: InviteInfoRequest):
-    """
-    一站式邀请信息：邀请码 + 累计返利 + 邀请人数
-    供前端“我的邀请”页一次性拉取
-    """
-    from services.InviteService import get_user_aff_code, get_invite_rewards_summary
-    try:
-        code = get_user_aff_code(request.email)
-        rewards = get_invite_rewards_summary(request.email)
-        return {"success": True, "data": {"email": request.email, "aff_code": code or "", **rewards}}
-    except Exception as e:
-        return {"success": False, "message": str(e)}
-
-
-@app.post("/api/admin/invite/stats")
-async def invite_stats(
-    request: InviteStatsRequest,
-    admin_client: NewAPIClient = Depends(get_admin_client),
-):
-    """
-    【管理员】邀请统计 + 套利排查
-
-    1. 被邀请人数 2. 累计返利 3. 邀请人与被邀请人登录 IP 交集 → 套利疑似，
-    疑似者进一步查其 B 端 token 当前分组：group 不为 backup（高倍率组，
-    用于抑制返利套现）→ 未处理套利用户。排除名单复用 data/excluded_emails.json。
-    """
-    from services.InviteStats import get_invite_stats
-
-    return get_invite_stats(include_excluded=request.include_excluded)
 
 
 # ==================== 激活码运维（管理员） ====================

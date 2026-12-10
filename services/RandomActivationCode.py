@@ -1,10 +1,14 @@
 """
-激活码兑换服务 —— Claude Code
+激活码兑换服务 —— 两条产品线（D-097）
 
-- plan_level == "claude code" → 调用 ClaudeCodeActivation 的 token 流程
-  （创建/累加名为 "Claude Code - {email}" 的 token，三模型白名单，永不过期）
-- 其他 plan_level（如历史 image / default / vip / svip）→ 明确拒绝，且不在 mark_as_used 中消耗
+- plan_level == "claude code" → ClaudeCodeActivation：B 端建/累加
+  名为 "Claude Code - {email}" 的 token（容器里 claude code 用它消费）
+- plan_level == "api"         → ApiPlanRecharge：A 端 `users.quota`（用户钱包）
+  加额度，之后用户在 api-console 自助建 key、或用游乐场消费
+- 其他 plan_level（历史 image / default / vip / svip）→ 明确拒绝，且不消耗激活码
   （图片站 plan_level="image" 已于 2026-12 下线，见 D-090）
+
+两条线互不相通：Claude Code 的钱在 B 端 token，API 的钱在 A 端钱包（D-097「明确不做」）。
 
 成功才标记激活码为已使用；任一步骤失败激活码保持未用状态。
 """
@@ -12,6 +16,9 @@ from tools.LoggerManager import LoggerManager
 from tools.ActivationCodeManager import ActivationCodeManager
 
 logger = LoggerManager(log_file="activation_code.log")
+
+# API 套餐（钱进 A 端钱包，D-097）
+API_PLAN_LEVEL = "api"
 
 
 def _redeem_claude(
@@ -41,6 +48,34 @@ def _redeem_claude(
         return {"status": False, "message": f"兑换异常: {e}"}
 
 
+def _redeem_api(code_id: str, email: str, quota: int) -> dict:
+    """兑换 API 套餐激活码：A 端 `users.quota` 加额度（D-097）。"""
+    from services.ApiPlanRecharge import RechargeError, recharge_api_wallet
+
+    try:
+        result = recharge_api_wallet(email, quota)
+    except RechargeError as e:
+        logger.error(f"[api] 钱包入账失败: {e}, email={email}, code_id={code_id}")
+        return {"status": False, "message": f"钱包入账失败：{e}"}
+    except Exception as e:
+        logger.error(f"[api] 兑换异常: {e!r}, email={email}, code_id={code_id}")
+        return {"status": False, "message": f"兑换异常: {e}"}
+
+    from tools.GetNewestRate import get_usd_cny_rate
+
+    try:
+        rate, _ = get_usd_cny_rate()
+        rmb = round(quota / 500000.0 * rate, 2)
+    except Exception:
+        rmb = None
+    tip = f"（约 ¥{rmb}）" if rmb is not None else ""
+    return {
+        "status": True,
+        "message": f"已充值到 API 钱包{tip}，请到 API 控制台创建密钥后使用",
+        "data": {"quota": result.get("quota_added"), "user_id": result.get("user_id")},
+    }
+
+
 def random_activation_code(
     code: str,
     username: str,
@@ -54,7 +89,7 @@ def random_activation_code(
     1. random_code 验证激活码 + 查库确认未使用 (不标记已用)
     2. 仅允许 plan_level == "claude code"，其他类型直接拒绝
     3. Claude Code 路径成功后标记激活码为已使用
-    4. 邀请返利：若 email 有 invite_bindings，则给 inviter 加 10% 无封顶
+    4. 邀请返利：已下线（D-098），兑换不再触发任何返利
 
     Args:
         code: 激活码
@@ -79,27 +114,30 @@ def random_activation_code(
     days = plan_info.get("days", 0)
     quota = int(plan_info.get("quota", 0) or 0)
 
-    # 2) 仅允许 Claude Code，其他 plan_level（含已下线的 image）显式拒绝（不消耗激活码）
-    if plan_level != CLAUDE_PLAN_LEVEL:
+    # 2) 只认两种 plan_level，其余（含已下线的 image）显式拒绝（不消耗激活码）
+    if plan_level not in (CLAUDE_PLAN_LEVEL, API_PLAN_LEVEL):
         logger.warning(
             f"激活码 plan_level={plan_level} 已下线，拒绝兑换 code_id={code_id}, email={email}"
         )
         return {
             "status": False,
-            "message": "该激活码对应的套餐已下线，请联系客服更换 Claude Code 激活码",
+            "message": "该激活码对应的套餐已下线，请联系客服更换",
         }
 
     if quota <= 0:
-        logger.error(f"[claude_code] 激活码 quota 无效: {quota}, email={email}")
+        logger.error(f"[{plan_level}] 激活码 quota 无效: {quota}, email={email}")
         return {"status": False, "message": "激活码额度无效"}
 
-    routed = _redeem_claude(
-        code_id=code_id,
-        code=code,
-        email=email,
-        password=password,
-        quota=quota,
-    )
+    if plan_level == API_PLAN_LEVEL:
+        routed = _redeem_api(code_id=code_id, email=email, quota=quota)
+    else:
+        routed = _redeem_claude(
+            code_id=code_id,
+            code=code,
+            email=email,
+            password=password,
+            quota=quota,
+        )
 
     if not routed.get("status"):
         # 子流程失败 → 激活码保持未用状态
@@ -108,49 +146,9 @@ def random_activation_code(
     # 3) 仅在子流程全部成功后，才标记激活码为已使用
     manager.mark_as_used(code_id, used_by=email)
 
-    # 3.5) 邀请返利：a 邀 b，b 每次充值 a 得 10% 无封顶（激活码面额口径）
-    # 必须在 mark_as_used 之后触发，且失败不影响主流程返回
-    try:
-        from services.InviteService import (
-            get_binding_for_invitee,
-            calculate_reward,
-            record_reward,
-            reward_inviter_via_server_b,
-        )
-        binding = get_binding_for_invitee(email)
-        if binding:
-            recharge_quota = int(quota or 0)
-            recharge_rmb, reward_rmb, reward_quota = calculate_reward(recharge_quota)
-            if reward_quota > 0 and reward_rmb > 0:
-                inviter_email = binding.get("inviter_email")
-                binding_id = binding.get("id")
-                logger.info(f"[invite] 触发返利 invitee={email} inviter={inviter_email} recharge={recharge_rmb} reward={reward_rmb} quota={reward_quota} code={code_id}")
-                ok, is_new = record_reward(
-                    binding_id=binding_id,
-                    invitee_email=email,
-                    inviter_email=inviter_email,
-                    activation_code_id=code_id,
-                    recharge_quota=recharge_quota,
-                    recharge_rmb=recharge_rmb,
-                    reward_quota=reward_quota,
-                    reward_rmb=reward_rmb,
-                )
-                if not ok:
-                    logger.warning(f"[invite] 奖励记录写入失败 invitee={email} code={code_id}")
-                elif not is_new:
-                    logger.info(f"[invite] 重复兑换已奖励过 invitee={email} code={code_id} 跳过返利")
-                else:
-                    ok2, msg = reward_inviter_via_server_b(inviter_email, reward_quota, email, code_id)
-                    if ok2:
-                        logger.info(f"[invite] 返利成功 invitee={email} inviter={inviter_email} +{reward_quota} ({reward_rmb}元) code={code_id}")
-                    else:
-                        logger.warning(f"[invite] 返利失败 invitee={email} inviter={inviter_email} code={code_id}: {msg}")
-            else:
-                logger.info(f"[invite] 无需返利 invitee={email} recharge_quota={quota}")
-        else:
-            logger.info(f"[invite] 无邀请绑定 invitee={email} 跳过返利")
-    except Exception as e:
-        logger.error(f"[invite] 返利异常 invitee={email} code={code_id}: {e}")
+    # 3.2) 邀请返利已彻底下线（D-098）：兑换激活码不再给邀请人返任何额度。
+    #      历史 invite_rewards 记录与已发返利保留不动（泼出去的水），
+    #      但本文件不再读写 invite_*，也不再有 reward_inviter_via_server_b 调用。
 
     # 4) 组装响应（透传子流程字段）
     return {
