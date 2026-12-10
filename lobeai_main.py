@@ -484,8 +484,10 @@ async def experience_models(request: ExperienceModelsRequest):
 # ==================== api-console（D-097）====================
 # 用户侧的 API key 自助管理 / 钱包 / 模型广场数据；实现在 services/ApiConsoleRoutes.py
 from services.ApiConsoleRoutes import register_api_console_routes
+from services.ApiPlayground import register_playground_routes
 
 register_api_console_routes(app)
+register_playground_routes(app)
 
 
 @app.post("/api/experience")
