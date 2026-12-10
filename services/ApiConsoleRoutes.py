@@ -169,6 +169,16 @@ def register_api_console_routes(app: "FastAPI") -> None:
         """
         return {"success": True, "data": _wrap(ApiStats.get_stats, email, days)}
 
+    @app.get("/api/v2/account/model-usage")
+    def account_model_usage(
+        start: int | None = Query(None), end: int | None = Query(None), email: str = Depends(current_email)
+    ):
+        """数据看板：模型维度用量（每行 = 模型 × 时间桶）。
+
+        时间范围由前端传（1/7/14/29 天快捷档或自定义），后端只做 30 天上限收敛。
+        """
+        return {"success": True, "data": _wrap(ApiStats.get_model_usage, email, start, end)}
+
     @app.get("/api/v2/announcements")
     def announcements(limit: int = Query(6, ge=1, le=20), email: str = Depends(current_email)):
         """平台公告（new-api `/api/status` 的 announcements 字段）。"""

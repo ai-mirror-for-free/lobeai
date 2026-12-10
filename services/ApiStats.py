@@ -126,6 +126,68 @@ def get_stats(email: str, days: int = DEFAULT_DAYS) -> dict:
     return out
 
 
+def get_model_usage(email: str, start: int | None = None, end: int | None = None) -> dict:
+    """数据看板：模型维度用量（透传 new-api `/api/data/self` 的 `quota_data` 行）。
+
+    一行 = (模型 × 时间桶)，桶大小由 new-api 的 `data_export_default_time` 决定
+    （本项目线上/本地都是 `hour`，即整点对齐；配成 `day` 就落在 0 点）。
+    **前端不做粒度换算**：服务端给什么桶就按什么桶画，half-hour/day 都能自适应。
+
+    为什么透传而不是在 Python 里聚合：同一批行要喂四张图（堆叠柱 / 堆叠面积 /
+    平滑趋势 / 环形占比 / 排行），前端聚一次到处复用；后端再拆一遍纯属重复劳动。
+
+    注意：`quota_data` 表里同一个小时可能有多行（`data_export_interval` 定时 flush，
+    每批一行），所以这里必须按 (model, ts) 再合并一次，否则前端会画重影。
+    """
+    now = int(time.time())
+    end = int(end or now)
+    start = int(start or (end - 86400))
+    if start >= end:
+        raise ValueError("invalid time range")
+    # 与 new-api 的 log_max_range_days 对齐，超了就往前收，不报错（避免用户自定义范围时白屏）
+    if end - start > MAX_DAYS * 86400:
+        start = end - MAX_DAYS * 86400
+    # 未来的结束时间没有意义，夹到 now
+    end = min(end, now)
+
+    resp = ApiKeyProxy.call_raw(
+        email,
+        "GET",
+        "/api/data/self",
+        params={"start_timestamp": start, "end_timestamp": end},
+    )
+    rows = resp.get("data") or []
+    if not isinstance(rows, list):
+        rows = []
+
+    merged: dict[tuple[str, int], dict] = {}
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        try:
+            ts = int(r.get("created_at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not ts:
+            continue
+        model = str(r.get("model_name") or "unknown")
+        key = (model, ts)
+        acc = merged.get(key)
+        if acc is None:
+            acc = merged[key] = {"model": model, "ts": ts, "count": 0, "quota": 0, "tokens": 0}
+        acc["count"] += int(float(r.get("count") or 0))
+        acc["quota"] += int(float(r.get("quota") or 0))
+        acc["tokens"] += int(float(r.get("token_used") or 0))
+
+    items = sorted(merged.values(), key=lambda x: (x["ts"], x["model"]))
+    return {
+        "start": start,
+        "end": end,
+        "items": items,
+        "quota_to_usd": QUOTA_TO_USD,
+    }
+
+
 def get_announcements(email: str, limit: int = 6) -> list[dict]:
     """平台公告（取自 new-api `/api/status` 的 `announcements`），失败返回空列表。"""
     try:
