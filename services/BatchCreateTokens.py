@@ -9,7 +9,7 @@ from services.NewAPIClient import NewAPIClient, TokenConfig
 
 logger = LoggerManager(log_file="batch_create_tokens.log")
 
-# 对外统一 base_url（2026-12 起不再有 image 套餐/图片域名，图片站独立成站）
+# 对外统一 base_url（2026-12 起不再有 image 套餐/图片域名；图片站本身也已在 2026-12 下线，D-090）
 API_BASE_URL = "https://api.chat-keeper.com"
 
 
