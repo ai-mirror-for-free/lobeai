@@ -16,7 +16,8 @@
      scripts/cf_purge.py）都以该文件为真源，收敛后只剩一个来源、一处轮换点。
 
 注意：本函数是 lobeai 侧唯一取 key 的入口。激活码 HMAC（ActivationCodeManager）、
-工单附件签名 URL（TicketStorage）都必须走这里，不要各自读环境变量。
+口令/netapi 凭据（password_encryption 各函数）、gotify app_token（GotifyClient）都必须走这里，
+不要各自读环境变量。
 """
 import os
 from pathlib import Path

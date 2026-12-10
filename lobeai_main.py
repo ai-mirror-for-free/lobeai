@@ -165,34 +165,18 @@ async def admin_login(request: AdminLoginRequest):
 @app.post("/api/admin/verify")
 async def admin_verify(request: dict):
     """
-    【内部】校验管理员 token 是否有效（img-keeper 等兄弟服务复用 ais 登录态）
+    【内部】校验管理员 token 是否有效（兄弟服务复用 ais 登录态）
 
     为什么需要：管理后台已并入 home-admin（admin.chat-keeper.com），登录态由本服务
     签发且只存在进程内存里（不是 JWT，无法共享密钥验签），兄弟服务只能回调这里确认。
     只回答"这个 token 是不是有效管理员"，不返回任何业务数据。
 
-    调用方：img-keeper `middle.js` 的 adminFromLobeai（同机 127.0.0.1，结果缓存 60s）。
+    原调用方 img-keeper 已于 2026-12 下线（D-090），接口保留供未来兄弟服务复用。
     """
     info = verify_token(str((request or {}).get("token") or ""))
     if not info:
         return {"valid": False}
     return {"valid": True, "username": info.get("username"), "expires_at": info.get("expires_at")}
-
-
-@app.post("/api/admin/image-plans")
-async def admin_image_plans():
-    """
-    【管理员】图片站套餐列表（透传 img-keeper `/internal/plans`）
-
-    home-admin 生成 image 激活码时选套餐用；套餐真源在 img-keeper 的 plans 表，
-    这里只做透传，避免在 lobeai 再维护一份价格。
-    """
-    from services.ImageCreditGrant import fetch_image_plans, ImageGrantError
-
-    try:
-        return {"success": True, "data": fetch_image_plans()}
-    except ImageGrantError as e:
-        return {"success": False, "message": str(e), "data": []}
 
 
 @app.post("/api/admin/generate-activation-codes")
@@ -626,13 +610,6 @@ async def admin_account_purges(limit: int = 200,
 from services.TavilyKeyAdmin import register_tavily_routes
 
 register_tavily_routes(app)
-
-# ==================== 工单 / 反馈（独立模块，见 services/TicketRoutes.py）====================
-# 用户端 /api/tickets/*（门户 /feedback，需门户 access token）
-# 管理端 /api/admin/tickets/*（home-admin，需 lobeai 管理员 token）
-from services.TicketRoutes import register_ticket_routes
-
-register_ticket_routes(app)
 
 
 if __name__ == "__main__":

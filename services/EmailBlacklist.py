@@ -10,7 +10,7 @@
 设计取舍（不是风格，是必需的）：
 
 1. **每次调用新建连接**：注册/发码 QPS 极低，换来没有跨线程共享连接的坑
-   （FastAPI 同步端点跑在线程池，psycopg2 连接非线程安全）——与 TicketDb 同款。
+   （FastAPI 同步端点跑在线程池，psycopg2 连接非线程安全）。
 2. **超时 3s**（不是 8s）：黑名单是单行索引查询，正常 <1ms；慢到 3s 说明库已经不对劲，
    不该拖着注册接口。
 3. **fail-open，但要区分失败类型**（D-075 Q18）：
@@ -108,7 +108,7 @@ def email_canon(email: str) -> Optional[str]:
 
 
 def _conn_params() -> Dict[str, Any]:
-    """复用 database.*（同 PG 实例）只换 db_name；tickets.db_* 的覆盖模式这里不跟随。"""
+    """复用 database.*（同 PG 实例）只换 db_name。"""
     return {
         "host": get_config("database.host", "localhost"),
         "port": get_config("database.port", 2543),

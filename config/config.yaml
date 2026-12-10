@@ -36,51 +36,11 @@ newapi:
 server_b:
   url: "https://mirror.chat-keeper.com"
 
-# --- 工单 / 反馈（全量开放）---
-# 表结构：claude_agent 库的独立 schema `ticket`（DDL 见 docs/schema_tickets.sql，手动执行）
-tickets:
-  # 全量开放（2026-12-04 取消灰度白名单；2026-12-06 D-073 起连 tickets.enabled 开关也删除）。
-  # 不再有代码级门禁：出事要停用只能走 Cloudflare WAF / nginx 直接 403 /api/tickets（无需重启）。
-  # db_host/db_port 留空 = 复用 database.host/port（同实例）；本地测试在 config_dev.yaml 覆盖
-  db_host: ""
-  db_port: ""
-  db_name: "claude_agent"
-  attachment_dir: "data/tickets"
-  retention_days: 30              # 关单后附件保留天数（按 closed_at 起算）
-  auto_close_days: 7              # 管理员回复后 N 天用户无回应 → 自动关单（open 状态不自动关）
-  max_files_per_message: 6
-  max_file_mb: 10
-  max_message_total_mb: 30
-  rate_limit_per_hour: 5          # 单个邮箱每小时最多新建工单数
-  attachment_url_ttl_hours: 24    # 附件签名 URL 有效期
-  # 前端轮询（秒）：A 端服务器较弱，默认“有人看才轮询、无变化退避、长时间无操作停表”
-  # 前端从 /api/tickets 响应里的 poll_seconds 读取，改这里即可调速，不用重新构建前端
-  poll:
-    user_overview: 20        # 门户反馈列表/未读数
-    user_detail: 10          # 门户打开的工单对话
-    admin_list: 15           # 管理端工单列表+统计
-    admin_detail: 10         # 管理端打开的工单对话
-    max_interval: 60         # 连续无变化时的封顶间隔
-    idle_seconds: 600        # 无鼠标/键盘操作多久后停表（有操作立即恢复）
-
-# --- gotify 运维通知（新工单 / 用户追问推给管理员）---
+# --- gotify 运维通知（D-092 后与工单解耦：官方状态监控、黑名单闸门异常等）---
+# 消息内容由调用方决定；统一入口是 tools/GotifyClient.py（脚本走 tools/NotifySend.py）
 # token 一律存密文：ENCRYPTION_KEY 加密，生成方式见 tools/password_encryption.py
-# 强度用消息 priority 区分（0 静音 / 5 正常 / 10 高强调），单个 app 即可
+# 强调程度用消息 priority 区分（0 静音 / 5 正常 / 8 高 / 10 最高），单个 app 即可
 gotify:
   enabled: true
   url: "http://127.0.0.1:25800"
   app_token: "gAAAAABq_o0RB6Hqx2C5lB4PFQUbcFOOwifm-ydUgWyKYTWxfWfxRShmUAnrcNS6i_B3OUwmtS-ELvOUuWrQNsKGNAiSrP84sA=="
-  admin_ticket_url: "https://admin.chat-keeper.com/A4HQiNnQBJ#/tickets"
-  # 接收端 client token：只用于自检回读，新增接收人在这里追加
-  clients:
-    yangfan: "gAAAAABq_o0Rv_4H3s7cyd_xY6RjEC0Hls73AXWlTnZUXSDE3kTTRR-SZQNOIcmfiKY1_vlFX_WscZUy2dDA8SNSmORxPeHyhQ=="
-
-# --- 门户用户身份校验（工单接口专用，只调 /api/v1/auth/me，不碰聊天链路）---
-claude_agent:
-  url: "http://127.0.0.1:25145"
-
-# --- img-keeper（图片站）---
-# 激活码 product=image 兑换时调它的内部接口加分（D-047）；同机 127.0.0.1，
-# 密钥 IMG_KEEPER_INTERNAL_TOKEN 只在 .env（与 img-keeper 的 INTERNAL_TOKEN 一致）
-img_keeper:
-  url: "http://127.0.0.1:4060"

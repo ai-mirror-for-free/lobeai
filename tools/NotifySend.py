@@ -16,15 +16,12 @@ lobeai 监听 0.0.0.0:25141 且对外有反代，内部接口必须再设计一�
 
 实现
 ----
-直接复用工单通知的 `_base_url()` / `_token()`：url 读 lobeai/config/config.yaml 的
-`gotify.url`，token 是其 `gotify.app_token` 的 Fernet 密文，密钥读
-`/etc/claude-agent/encryption.key`（唯一真源，2026-11-30 D-052 起 env 已废弃，
-线上脚本不必再 export）。
+底层全在 `tools/GotifyClient.py`（D-092 从已删除的 TicketNotifier 抽出来）：url 读
+lobeai/config/config.yaml 的 `gotify.url`，token 是 `gotify.app_token` 的 Fernet 密文，
+密钥读 `/etc/claude-agent/encryption.key`（唯一真源，2026-11-30 D-052 起 env 已废弃，
+线上脚本不必再 export）。本文件只负责 CLI 契约、stdin 解析与退出码。
 
-**不能直接用 TicketNotifier._send()**：它默认用于工单通知、消息格式与 target app 都是工单语义。
-这里只认 `gotify.enabled`（D-073 后工单开关已删除，两边门禁一致，但仍不复用 _send 的格式），
-且为 false 时**明确报错退出**
-（不静默成功），避免"以为在监控、其实一条没推"。
+`gotify.enabled=false` 时**明确报错退出**（不静默成功），避免"以为在监控、其实一条没推"。
 
 用法
 ----
@@ -62,19 +59,15 @@ import argparse
 import json
 import logging
 import sys
-import time
 from pathlib import Path
 
 # 直接运行 tools/NotifySend.py 时 sys.path[0] 是 tools/，需要补父目录才能 import tools.*
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import requests  # noqa: E402
-
-from tools.ConfigManager import get_config  # noqa: E402
-from tools.TicketNotifier import _base_url, _token  # noqa: E402
+from tools import GotifyClient  # noqa: E402
 
 # 不用 lobeai 的 LoggerManager：它的 logger 是单例 "AppLogger"，不管传什么
-# log_file，实际都写进第一个实例的文件（ticket.log），本入口需要独立审计日志。
+# log_file，实际都写进第一个实例的文件），本入口需要独立审计日志。
 LOG_DIR = Path(__file__).resolve().parents[1] / "logs"
 LOG_FILE = LOG_DIR / "gotify_notify.log"
 
@@ -92,9 +85,6 @@ def _build_logger() -> logging.Logger:
 
 
 logger = _build_logger()
-
-TIMEOUT = (6, 12)
-ATTEMPTS = 2
 
 
 def _fail(message: str, code: int = 2) -> int:
@@ -132,35 +122,14 @@ def _read_payload(args: argparse.Namespace) -> tuple[str, str, int]:
 
 
 def send(title: str, message: str, priority: int, source: str) -> int:
-    if not get_config("gotify.enabled", False):
-        return _fail("gotify.enabled=false：配置里关闭了 gotify，本次不发送（不会静默成功）")
-
-    url = _base_url().rstrip("/")
-    token = _token()
-    if not token:
-        return _fail("取不到 gotify.app_token（解密失败或未配置）")
-
-    payload = {"title": title, "message": message, "priority": priority}
-    last_err = ""
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            resp = requests.post(
-                f"{url}/message",
-                headers={"X-Gotify-Key": token},
-                json=payload,
-                timeout=TIMEOUT,
-            )
-            if resp.status_code < 300:
-                logger.info(f"[notify] sent source={source} priority={priority} title={title}")
-                print("ok")
-                return 0
-            last_err = f"HTTP {resp.status_code}: {resp.text[:200]}"
-        except requests.RequestException as exc:
-            last_err = f"{type(exc).__name__}: {exc}"
-        logger.warning(f"[notify] 第 {attempt}/{ATTEMPTS} 次失败 source={source}: {last_err}")
-        if attempt < ATTEMPTS:
-            time.sleep(1)
-    return _fail(f"推送失败（已重试 {ATTEMPTS} 次）：{last_err}", code=1)
+    ok, err_kind, err = GotifyClient.send(title, message, priority, source)
+    if ok:
+        logger.info(f"[notify] sent source={source} priority={priority} title={title}")
+        print("ok")
+        return 0
+    if err_kind == "config":
+        return _fail(err)
+    return _fail(f"推送失败（已重试 {GotifyClient.ATTEMPTS} 次）：{err}", code=1)
 
 
 def main() -> int:
@@ -179,7 +148,7 @@ def main() -> int:
         return _fail(str(exc))
 
     if args.dry_run:
-        print(f"url     = {_base_url()}")
+        print(f"url     = {GotifyClient.base_url()}")
         print(f"title   = {title}")
         print(f"message = {message[:200]}{'…' if len(message) > 200 else ''}")
         print(f"priority= {priority}  source={args.source}")
