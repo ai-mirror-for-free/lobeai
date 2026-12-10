@@ -168,6 +168,14 @@ def self_stat(email: str) -> dict:
     return _call(email, "GET", "/api/log/self/stat")
 
 
+def call_raw(email: str, method: str, path: str, *, params=None, body=None) -> dict:
+    """原样转发一次 new-api 请求（统计类接口用：/api/data/self、/api/status 等）。
+
+    与上面那些具名函数等价，只是路径由调用方决定，避免为每个只读统计接口加一个包装。
+    """
+    return _call(email, method, path, params=params, body=body)
+
+
 __all__ = [
     "CredentialMissing",
     "CredentialRevoked",
@@ -181,5 +189,6 @@ __all__ = [
     "reveal_key",
     "self_info",
     "self_stat",
+    "call_raw",
     "update_key",
 ]

@@ -28,7 +28,7 @@ import requests
 from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from services import ApiKeyProxy, ApiWallet
+from services import ApiKeyProxy, ApiStats, ApiWallet
 from services.NApiCredentials import CredentialError, ensure_credential
 from tools.ConfigManager import get_config
 from tools.LoggerManager import LoggerManager
@@ -159,6 +159,20 @@ def register_api_console_routes(app: "FastAPI") -> None:
                 "credential_ok": bool(ApiKeyProxy_has_credential(email)),
             },
         }
+
+    @app.get("/api/v2/account/stats")
+    def account_stats(days: int = Query(7, ge=1, le=30), email: str = Depends(current_email)):
+        """概览页用量统计（日序列 + 近 24h + 累计）。
+
+        数据来自 new-api 用户自己的 `/api/data/self`、`/api/log/self/stat`，
+        用 `usage:read` scope 的令牌调用（见 ApiStats 模块注释）。
+        """
+        return {"success": True, "data": _wrap(ApiStats.get_stats, email, days)}
+
+    @app.get("/api/v2/announcements")
+    def announcements(limit: int = Query(6, ge=1, le=20), email: str = Depends(current_email)):
+        """平台公告（new-api `/api/status` 的 announcements 字段）。"""
+        return {"success": True, "data": _wrap(ApiStats.get_announcements, email, limit)}
 
     @app.get("/api/v2/groups")
     def groups(email: str = Depends(current_email)):
