@@ -105,6 +105,8 @@ def _wrap(fn, *args, **kwargs):
 class KeyCreateRequest(BaseModel):
     name: str
     group: str = ""
+    # 编辑时前端回传原状态（1 启用 / 2 禁用）；新建默认启用
+    status: int = 1
     unlimited_quota: bool = True
     remain_quota: int = 0
     expired_time: int = -1
@@ -116,6 +118,11 @@ class KeyCreateRequest(BaseModel):
 
 class KeyUpdateRequest(KeyCreateRequest):
     id: int
+
+
+class KeyStatusRequest(BaseModel):
+    """切换启用/禁用：1 = 启用，2 = 禁用"""
+    status: int
 
 
 class AuthorizeRequest(BaseModel):
@@ -175,6 +182,12 @@ def register_api_console_routes(app: "FastAPI") -> None:
         body = payload.model_dump()
         body["id"] = key_id
         return _wrap(ApiKeyProxy.update_key, email, body)
+
+    @app.put("/api/v2/keys/{key_id}/status")
+    def set_key_status(key_id: int, payload: KeyStatusRequest, email: str = Depends(current_email)):
+        if payload.status not in (1, 2):
+            raise HTTPException(status_code=400, detail={"code": "bad_status", "message": "status 只能是 1（启用）或 2（禁用）"})
+        return _wrap(ApiKeyProxy.set_key_status, email, key_id, payload.status)
 
     @app.delete("/api/v2/keys/{key_id}")
     def delete_key(key_id: int, email: str = Depends(current_email)):

@@ -113,7 +113,21 @@ def create_key(email: str, payload: dict) -> dict:
 
 
 def update_key(email: str, payload: dict) -> dict:
+    """`PUT /api/token/` —— 全字段更新（名称/分组/额度/过期/限制/IP）。"""
     return _call(email, "PUT", "/api/token/", body=payload)
+
+
+def set_key_status(email: str, token_id: int, status: int) -> dict:
+    """只改启用状态（new-api 的 `?status_only=true` 分支）。
+
+    单独开一个端点而不是复用 update_key：全量更新要带齐所有字段，
+    前端只想切个开关时传全量容易把别的字段覆盖成空（历史上踩过同类问题）。
+    1 = 启用，2 = 禁用（new-api `common.TokenStatusEnabled/Disabled`）。
+    """
+    return _call(
+        email, "PUT", "/api/token/", params={"status_only": "true"},
+        body={"id": int(token_id), "status": int(status)},
+    )
 
 
 def delete_key(email: str, token_id: int) -> dict:
