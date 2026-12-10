@@ -154,13 +154,3 @@ class ActivationCodeRevokeRequest(BaseModel):
     mode: str  # reset | refund
     dry_run: bool = False
     reason: str = ""
-
-
-class AdminAnnouncementsRequest(BaseModel):
-    """公告整体保存（多条增删改一次提交）
-
-    真源是 A 端 new-api `console_setting.announcements`，本接口整体覆盖写入。
-    enabled=None 表示不动总开关（只改列表）。
-    """
-    items: list[dict] = []
-    enabled: Optional[bool] = None
