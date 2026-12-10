@@ -31,6 +31,9 @@ logger = LoggerManager(log_file="api_key_proxy.log")
 
 HTTP_TIMEOUT = 20
 
+# 今日消耗统计最多拉多少页日志（1 页 100 条），防止某天大流量把接口拖死
+PAGE_LIMIT = 10
+
 
 class CredentialMissing(Exception):
     """该用户还没有接入凭据（没在门户登录过 / 签发失败 / 表未建）"""
@@ -168,6 +171,46 @@ def self_stat(email: str) -> dict:
     return _call(email, "GET", "/api/log/self/stat")
 
 
+def today_usage_by_key(email: str) -> dict:
+    """今天每个 key 的消耗（quota），按 token_id 聚合。
+
+    数据源 `GET /api/log/self?type=2&start_timestamp=今天0点`，日志里带 `token_id`。
+    分页拉到最后（上限 PAGE_LIMIT 页，防止某天大流量把接口拖死），超过则按已拉到的部分统计。
+    """
+    import time as _time
+
+    now = int(_time.time())
+    midnight = int(_time.mktime(_time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1)))
+    agg: dict[int, int] = {}
+    size = 100
+    for page in range(1, PAGE_LIMIT + 1):
+        resp = _call(
+            email,
+            "GET",
+            "/api/log/self",
+            params={
+                "p": page,
+                "size": size,
+                "type": 2,
+                "start_timestamp": midnight,
+                "end_timestamp": now,
+            },
+        )
+        items = ((resp or {}).get("data") or {}).get("items") or []
+        if not isinstance(items, list) or not items:
+            break
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            tid = it.get("token_id")
+            if not tid:
+                continue
+            agg[int(tid)] = agg.get(int(tid), 0) + int(it.get("quota") or 0)
+        if len(items) < size:
+            break
+    return {"midnight": midnight, "by_token": agg}
+
+
 def call_raw(email: str, method: str, path: str, *, params=None, body=None) -> dict:
     """原样转发一次 new-api 请求（统计类接口用：/api/data/self、/api/status 等）。
 
@@ -190,5 +233,6 @@ __all__ = [
     "self_info",
     "self_stat",
     "call_raw",
+    "today_usage_by_key",
     "update_key",
 ]

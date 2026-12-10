@@ -216,6 +216,14 @@ def register_api_console_routes(app: "FastAPI") -> None:
     def logs(page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200), email: str = Depends(current_email)):
         return _wrap(ApiKeyProxy.list_logs, email, page, size)
 
+    @app.get("/api/v2/keys/today-usage")
+    def keys_today_usage(email: str = Depends(current_email)):
+        """密钥页「今日净消耗」列：按 token_id 聚合今天的日志消耗。
+
+        单独一个端点（不在列表响应里串行调），失败时前端只是该列显示 —。
+        """
+        return {"success": True, "data": _wrap(ApiKeyProxy.today_usage_by_key, email)}
+
     @app.get("/api/v2/pricing")
     def pricing():
         """模型广场数据（公开接口，与门户 `/models` 同源）。
