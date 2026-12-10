@@ -112,15 +112,37 @@ def _build_plan(plan_type: str, email: str) -> dict:
     }
 
 
+def _api_plan(email: str) -> dict:
+    """API 产品线（D-097）：钱在 A 端 `users.quota`，不是 B 端 token。"""
+    from services.ApiWallet import get_wallet
+
+    w = get_wallet(email)
+    return {
+        "type": "api",
+        "balance": w.get("quota_cny") or 0,
+        "total_recharged": w.get("recharged_cny") or 0,
+        "unlimited": False,
+        "has_key": bool(w.get("quota")),
+    }
+
+
 def get_user_info(username, email):
     """
     查询用户额度（人民币，只读），按套餐类型打包为 plans 列表
+
+    2026-12（D-097）起多返回两样东西：
+    * `activated`：该用户**买过**哪几条产品线（以已使用的激活码为准，见 PlanActivation）；
+      个人中心据此决定「开始聊天」「API 管理」能不能点；
+    * `plans` 里追加 `api` 一项（余额来自 A 端钱包，不是 B 端 token）。
     """
-    plans = [_build_plan(CLAUDE_CODE, email)]
+    from services.PlanActivation import activated_plans
+
+    plans = [_build_plan(CLAUDE_CODE, email), _api_plan(email)]
 
     result = {
         "email": email,
         "currency": "CNY",
+        "activated": activated_plans(email),
         "plans": plans,
     }
     logger.info(f"[update-user-quota] result email={email} → {result}")
