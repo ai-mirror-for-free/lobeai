@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import logging
 import time
 
@@ -137,12 +138,21 @@ def get_announcements(email: str, limit: int = 6) -> list[dict]:
         for it in items[:limit]:
             if not isinstance(it, dict):
                 continue
+            ann_id = it.get("id")
+            raw_content = it.get("content") or ""
+            publish_date = it.get("publishDate") or ""
             out.append(
                 {
-                    "id": it.get("id"),
-                    "content": it.get("content") or "",
+                    "id": ann_id,
+                    "content": raw_content,
                     "type": it.get("type") or "info",
-                    "publishDate": it.get("publishDate") or "",
+                    "publishDate": publish_date,
+                    # 与 claude_agent `api/v1/notice.py:_item_from_raw` **逐字一致**的 hash：
+                    # md5(f"{id}|{原始 content}|{publishDate}")。
+                    # 前端拿它拼门户深链 `/?notice=<hash>`，直接打开那条公告的详情弹窗。
+                    "hash": hashlib.md5(
+                        f"{ann_id}|{raw_content}|{publish_date}".encode("utf-8")
+                    ).hexdigest(),
                 }
             )
         return out
