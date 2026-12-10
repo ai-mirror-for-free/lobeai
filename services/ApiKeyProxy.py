@@ -1,0 +1,171 @@
+"""api-console → new-api 的转发层（D-097）。
+
+该模块只做一件事：拿该用户的 `nap_` 接入凭据（`services/NApiCredentials.py`），
+把 api-console 的请求转发到 new-api 的 `/api/token/*` `/api/log/self` 等接口，
+并把 new-api 的响应原样带回来。
+
+为什么不自己读写 oneapi 库
+--------------------------
+写 `tokens` 表看起来更快，但会绕过 new-api 的缓存失效、审计日志（`logs` 表）、
+`max_user_tokens` 上限与字段校验，后续升级对不上账。**一律走 HTTP 接口**。
+
+权限边界（scope 在令牌里写死，不是这里控制的）
+---------------------------------------------
+    api_key:read    列 key / 详情 / 自动分组
+    api_key:write   建 / 改 / 删 key
+    api_key:reveal  取明文 key（`POST /api/token/:id/key`）
+    profile:read    账户资料与可用分组
+    usage:read      用量日志
+    wallet:read     余额
+没有 `wallet:write`（不能充值/转账），没有 `user:*`（动不了别人）。
+"""
+from __future__ import annotations
+
+import requests
+
+from services.NApiCredentials import CredentialError, get_credential, mark_revoked, touch
+from tools.ConfigManager import get_config
+from tools.LoggerManager import LoggerManager
+
+logger = LoggerManager(log_file="api_key_proxy.log")
+
+HTTP_TIMEOUT = 20
+
+
+class CredentialMissing(Exception):
+    """该用户还没有接入凭据（没在门户登录过 / 签发失败 / 表未建）"""
+
+
+class CredentialRevoked(Exception):
+    """令牌已被用户在原生后台撤销，需要重新授权"""
+
+
+class UpstreamError(Exception):
+    """new-api 不可达或返回非 2xx"""
+
+
+def _base_url() -> str:
+    return str(get_config("newapi.url", "http://127.0.0.1:25142")).rstrip("/")
+
+
+def _credential(email: str) -> dict:
+    cred = get_credential(email)
+    if not cred:
+        raise CredentialMissing(f"no credential for {email}")
+    return cred
+
+
+def _call(email: str, method: str, path: str, *, params=None, body=None) -> dict:
+    """转发一次请求，返回 new-api 的 JSON 体。"""
+    cred = _credential(email)
+    s = requests.Session()
+    s.trust_env = False
+    s.proxies = {"http": None, "https": None}
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {cred['token']}",
+        "New-Api-User": str(cred["napi_user_id"]),
+    }
+    url = f"{_base_url()}{path}"
+    try:
+        resp = s.request(method, url, headers=headers, params=params, json=body, timeout=HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        logger.warning(f"[api-console] op={method} {path} email={email} ok=0 err=unreachable {e}")
+        raise UpstreamError(f"new-api unreachable: {e}") from e
+
+    if resp.status_code in (401, 403):
+        # 令牌被撤销 / 过期：标记作废，前端提示重新授权
+        mark_revoked(email, reason=f"upstream_{resp.status_code}")
+        logger.warning(f"[api-console] op={method} {path} email={email} ok=0 err=credential_revoked")
+        raise CredentialRevoked(f"credential revoked ({resp.status_code})")
+
+    try:
+        data = resp.json() or {}
+    except Exception:
+        raise UpstreamError(f"non-json response ({resp.status_code})")
+
+    if resp.status_code >= 400 or data.get("success") is False:
+        logger.info(
+            f"[api-console] op={method} {path} email={email} ok=0 status={resp.status_code} "
+            f"msg={str(data.get('message'))[:120]}"
+        )
+    else:
+        touch(email)
+        logger.info(f"[api-console] op={method} {path} email={email} ok=1 status={resp.status_code}")
+    return data
+
+
+# ------------------------------------------------------------------ key 管理
+
+
+def list_keys(email: str, page: int = 1, size: int = 20) -> dict:
+    """`GET /api/token/` —— 只返回该用户自己的 key。"""
+    return _call(email, "GET", "/api/token/", params={"p": page, "size": size})
+
+
+def create_key(email: str, payload: dict) -> dict:
+    """`POST /api/token/` —— payload 由前端给，字段与 new-api 一致。
+
+    关键字段：`name` / `group` / `unlimited_quota` / `remain_quota`（quota 单位）/
+    `expired_time`（-1 永久）/ `model_limits_enabled` + `model_limits` / `allow_ips`。
+    """
+    return _call(email, "POST", "/api/token/", body=payload)
+
+
+def update_key(email: str, payload: dict) -> dict:
+    return _call(email, "PUT", "/api/token/", body=payload)
+
+
+def delete_key(email: str, token_id: int) -> dict:
+    return _call(email, "DELETE", f"/api/token/{int(token_id)}")
+
+
+def reveal_key(email: str, token_id: int) -> dict:
+    """取明文 key。返回体里是 `data.key`（**无 `sk-` 前缀**，前端展示时要补）。"""
+    return _call(email, "POST", f"/api/token/{int(token_id)}/key")
+
+
+def auto_groups(email: str) -> dict:
+    return _call(email, "GET", "/api/token/auto-groups")
+
+
+# ------------------------------------------------------------------ 账户 / 用量
+
+
+def self_info(email: str) -> dict:
+    """`GET /api/user/self` —— quota / used_quota / group。"""
+    return _call(email, "GET", "/api/user/self")
+
+
+def list_groups(email: str) -> dict:
+    """`GET /api/user/self/groups` —— 该用户**可用**分组与倍率。
+
+    注意 new-api 会把用户自己的 `user_group` 强制补回列表（`service/group.go`），
+    所以 `default` 一定会出现；"过滤 default" 是展示层的事（api-console 前端 + 这里）。
+    """
+    return _call(email, "GET", "/api/user/self/groups")
+
+
+def list_logs(email: str, page: int = 1, size: int = 50) -> dict:
+    return _call(email, "GET", "/api/log/self", params={"p": page, "size": size})
+
+
+def self_stat(email: str) -> dict:
+    return _call(email, "GET", "/api/log/self/stat")
+
+
+__all__ = [
+    "CredentialMissing",
+    "CredentialRevoked",
+    "UpstreamError",
+    "auto_groups",
+    "create_key",
+    "delete_key",
+    "list_groups",
+    "list_keys",
+    "list_logs",
+    "reveal_key",
+    "self_info",
+    "self_stat",
+    "update_key",
+]

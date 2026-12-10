@@ -44,3 +44,8 @@ gotify:
   enabled: true
   url: "http://127.0.0.1:25800"
   app_token: "gAAAAABq_o0RB6Hqx2C5lB4PFQUbcFOOwifm-ydUgWyKYTWxfWfxRShmUAnrcNS6i_B3OUwmtS-ELvOUuWrQNsKGNAiSrP84sA=="
+
+# --- claude_agent（门户 JWT 真源；api-console 用它换 email，D-097）---
+# 只调 GET /api/v1/auth/me，不碰聊天链路
+claude_agent:
+  url: "http://127.0.0.1:25145"

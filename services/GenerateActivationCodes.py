@@ -21,8 +21,13 @@ from tools.ActivationCodeManager import (
 
 logger = LoggerManager(log_file="activation_code.log")
 
-# 固定 plan_level：Claude Code（图片站 plan_level="image" 已于 2026-12 下线，D-090）
+# 允许的 plan_level（D-097）：
+#   claude code → B 端 token 额度（Claude 网页/容器消费）
+#   api         → A 端 users.quota 钱包（api-console 自助建 key 消费）
+# 图片站 plan_level="image" 已于 2026-12 下线（D-090），不再生成。
 CLAUDE_PLAN_LEVEL = "claude code"
+API_PLAN_LEVEL = "api"
+ALLOWED_PLAN_LEVELS = (CLAUDE_PLAN_LEVEL, API_PLAN_LEVEL)
 
 
 def _rmb_to_quota(price_rmb: float) -> int:
@@ -42,7 +47,8 @@ def _normalize_task(task: list) -> dict | None:
     解析单个任务元素，返回统一的 dict；非法格式返回 None。
 
     支持格式（days 必须为 0）:
-      claude: [plan_level, 0, count, price]      (price>0，人民币)
+      [plan_level, 0, count, price]              (price>0，人民币)
+      plan_level ∈ {claude code, api}
 
     返回: {"plan_level", "days", "count", "price_rmb"}
     """
@@ -64,7 +70,7 @@ def _normalize_task(task: list) -> dict | None:
     price = float(price)
     if price <= 0:
         return None
-    if plan_level != CLAUDE_PLAN_LEVEL:
+    if plan_level not in ALLOWED_PLAN_LEVELS:
         return None
     if days != 0:
         return None
@@ -104,7 +110,7 @@ def batch_generate_activation_codes(
         if normalized is None:
             msg = (
                 f"无效任务格式: {task}。"
-                f"支持 [\"claude code\", 0, count, price] (price>0)。"
+                f"支持 [\"claude code\"/\"api\", 0, count, price] (price>0)。"
             )
             logger.error(msg)
             errors.append(msg)
@@ -116,7 +122,7 @@ def batch_generate_activation_codes(
         price_rmb = normalized["price_rmb"]
         # ── 计算 quota：RMB → quota ──
         quota = _rmb_to_quota(price_rmb)
-        logger.info(f"claude code 价格转换: price={price_rmb} 元 → quota={quota}")
+        logger.info(f"{plan_level} 价格转换: price={price_rmb} 元 → quota={quota}")
 
         codes_to_save = []
         for _ in range(count):
@@ -172,7 +178,7 @@ def batch_generate_activation_codes(
             "quota": quota,
         }
         logger.info(
-            f"生成 {count} 个 claude code 激活码: "
+            f"生成 {count} 个 {plan_level} 激活码: "
             f"{plan_level} + price={price_rmb}元 (quota={quota})"
         )
         results.append(result_item)
