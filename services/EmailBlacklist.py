@@ -201,6 +201,7 @@ def admin_overview(limit: int = 200) -> Dict[str, Any]:
       1. table            闸门是否在位（audit 两表可读）；
       2. unfinished       account_purges 里 status <> 'done' 的行数（含 pending/failed/partial）；
       3. unlinked         status='done' 但没写进黑名单的行数（销号漏拉黑，最危险的 bug）。
+                         自动销号的 `reason='inactive'` 行排除在外（D-094 故意不拉黑）。
 
     列表只给摘要；login_ips / devices 明细随行返回，前端放展开抽屉
     （敏感证据不铺列表——Q20）。
@@ -226,6 +227,9 @@ def admin_overview(limit: int = 200) -> Dict[str, Any]:
             " WHERE p.status = 'done'"
             # backfill 行当时没有黑名单表（也不追溯拉黑，见 D-075 Q6），不算漏拉黑
             "   AND coalesce(p.script_version, '') <> 'backfill'"
+            # D-094：inactive（超期未激活的静默账号自动销号）**故意不写黑名单**，
+            # 不算漏拉黑；不加这条每天会自动把 unlinked 抬起来，告警就废了。
+            "   AND coalesce(p.reason, '') <> 'inactive'"
             "   AND NOT EXISTS (SELECT 1 FROM audit.email_blacklist b"
             "                    WHERE b.source_purge_id = p.id)"
         )
