@@ -33,6 +33,54 @@ _CONNECT_TIMEOUT = 10
 _READ_TIMEOUT = 600
 _PROXIES = {"http": None, "https": None}
 
+# 能看到「上游原始响应体」的账号（仅管理员，便于排障）。
+# 普通用户只拿到干净的 message —— 上游 body 里有渠道 id、号池信息这类内部细节，
+# 无差别暴露等于把供应商链路公告给终端用户。
+# 配置：config.yaml `api_console.debug_emails: [...]`，没配就用下面的默认值。
+_DEFAULT_DEBUG_EMAILS = ["yf13755921935@gmail.com"]
+
+
+def _can_see_raw(email: str) -> bool:
+    emails = get_config("api_console.debug_emails", _DEFAULT_DEBUG_EMAILS) or []
+    try:
+        return email.strip().lower() in {str(e).strip().lower() for e in emails}
+    except TypeError:
+        return False
+
+
+def _upstream_detail(text: str, email: str, status: int) -> dict:
+    """把上游错误体整理成前端能直接显示的 detail。
+
+    new-api 的错误是 OpenAI 风格 `{"error": {"message": ...}}`，
+    **不是** `{"code": ..., "message": ...}`。只按后者取会导致前端永远显示
+    「请求失败（503）」——用户截图里就是这个现象。
+    """
+    try:
+        body = json.loads(text)
+    except ValueError:
+        body = None
+
+    message = ""
+    code = "upstream_error"
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            message = str(err.get("message") or "")
+            code = str(err.get("code") or err.get("type") or code)
+        elif isinstance(err, str):
+            message = err
+        if not message:
+            message = str(body.get("message") or "")
+            code = str(body.get("code") or code)
+    if not message:
+        message = (text or "").strip()[:500] or f"上游返回 {status}"
+
+    detail: dict[str, Any] = {"code": code, "message": message, "upstream_status": status}
+    if _can_see_raw(email):
+        # 管理员限定：附原始响应体（前端折叠展示），排障时不用再翻 nginx/new-api 日志
+        detail["raw"] = (text or "")[:4000]
+    return detail
+
 
 class ChatMessage(BaseModel):
     role: str
@@ -114,6 +162,11 @@ def register_playground_routes(app) -> None:
                 )
             except Exception as e:  # noqa: BLE001 - 上游不可达统一 502
                 raise HTTPException(status_code=502, detail={"code": "upstream_unreachable", "message": str(e)[:160]})
+            if r.status_code >= 400:
+                raise HTTPException(
+                    status_code=r.status_code,
+                    detail=_upstream_detail(r.text, email, r.status_code),
+                )
             try:
                 return r.json()
             except ValueError:
@@ -129,13 +182,12 @@ def register_playground_routes(app) -> None:
 
         if resp.status_code >= 400:
             # 上游错误直接回吐 JSON，前端当普通错误提示，不走 SSE 解析
-            text = resp.text[:2000]
+            text = resp.text[:4000]
             resp.close()
-            try:
-                detail = json.loads(text)
-            except ValueError:
-                detail = {"code": "upstream_error", "message": text}
-            raise HTTPException(status_code=resp.status_code, detail=detail)
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=_upstream_detail(text, email, resp.status_code),
+            )
 
         return StreamingResponse(
             _stream_chunks(resp),
