@@ -27,6 +27,14 @@ database:
   db_name: "oneapi"
   username: "postgres"
 
+# --- 激活码库（lobeai 库，2026-12-13 从 oneapi 独立，D-111）---
+# 只覆盖库名；host/port/user/password 复用上面 database.* 与 DB_* env（同一 PG 实例）。
+# 表：activation_codes / activation_code_revocations / users_center
+# 迁出的理由：这三张是营收凭证与门户账号主数据，不能跟 new-api 的库级备份/
+# 重建/版本升级绑在一起。改这里等于换库，必须同步/docs/schema.sql 与数据搬迁。
+activation_db:
+  db_name: "lobeai"
+
 # --- NewAPI 管理端 ---
 newapi:
   url: "http://localhost:25142"

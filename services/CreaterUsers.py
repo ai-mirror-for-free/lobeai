@@ -3,20 +3,24 @@
 
 1. 接收用户信息作为入参
 2. 在 NewAPI 中注册用户账号
-3. 在 users_center 表中初始化一行（plan_level="default"，仅作历史占位字段）。
-   - 默认 / vip / svip 套餐已下线，本字段不再参与任何业务判断。
+3. 在 users_center 表中初始化一行（只存 name / email / token 三个业务字段）。
+   - 默认 / vip / svip 套餐已下线，2026-12-13（D-111）随建库迁移一并删除
+     `plan_level` / `plan_price` / `days_left` / `quota_left` / `recharge` 五个死列。
    - Claude Code 激活码由 server_b 侧独立委派处理，不在 users_center 写记录。
 
 注意：当前服务不直接创建 NewAPI token，所有 key 一律通过激活码分配。
+users_center 与激活码一样已经迁到独立 `lobeai` 库（D-111），
+不再与 new-api 的 oneapi 同库，所以这里必须用两条连接。
 """
 
 import json
 from datetime import datetime
 from tools.LoggerManager import LoggerManager
-from tools.DbScript import NewApiDatabaseManager
+from tools.DbScript import NewApiDatabaseManager, ActivationDatabaseManager
 from services.NewAPIClient import NewAPIClient
 
-newapidata = NewApiDatabaseManager()
+newapidata = NewApiDatabaseManager()          # new-api 库（users / tokens）
+centerdata = ActivationDatabaseManager()      # lobeai 库（users_center / activation_codes）
 newapiclient = NewAPIClient()
 logger = LoggerManager(log_file="user_manager.log")
 
@@ -55,11 +59,11 @@ def main_register_user(
         }
 
     # 检查是否为忘记密码恢复（users_center 中是否已有该邮箱记录）
-    newapidata.connect()
-    existing = newapidata.execute_query(
-        "SELECT token, plan_level FROM users_center WHERE email = %s", (email,)
+    centerdata.connect()
+    existing = centerdata.execute_query(
+        "SELECT token FROM users_center WHERE email = %s", (email,)
     )
-    newapidata.disconnect()
+    centerdata.disconnect()
 
     if existing:
         # 忘记密码恢复：仅复用已有记录，不重复插入
@@ -75,18 +79,18 @@ def main_register_user(
         }
 
     # 新用户：仅在 users_center 初始化一行
-    # - plan_level = "default" （历史占位字段，套餐已下线，不再参与判断）
+    # - 2026-12-13（D-111）：套餐死列已删，只写 name / email / token
     # - token 必须写 NULL 而非空串：token 列有唯一约束，空串会被已有空串行卡死
-    newapidata.connect()
-    init_ok = newapidata.execute_command(
-        "INSERT INTO users_center (name, email, plan_level, plan_price, days_left, quota_left, recharge, token) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (username, email, "default", 0, 0, 0, 0, None),
+    centerdata.connect()
+    init_ok = centerdata.execute_command(
+        "INSERT INTO users_center (name, email, token) "
+        "VALUES (%s, %s, %s)",
+        (username, email, None),
     )
-    newapidata.disconnect()
+    centerdata.disconnect()
     if init_ok:
         logger.info(
-            f"用户 {username} 已在 users_center 初始化: plan_level=default (历史占位)"
+            f"用户 {username} 已在 users_center 初始化: email={email}"
         )
     else:
         logger.error(

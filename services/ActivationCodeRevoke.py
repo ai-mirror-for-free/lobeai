@@ -24,7 +24,8 @@
 """
 import requests
 
-from tools.DbScript import NewApiDatabaseManager
+# 2026-12-13（D-111）：activation_codes / activation_code_revocations 已迁到 lobeai 库
+from tools.DbScript import ActivationDatabaseManager
 from tools.LoggerManager import LoggerManager
 from tools.password_encryption import decrypt_password
 
@@ -48,7 +49,7 @@ def _query_rows(sql: str, params: tuple) -> list:
     Raises:
         RuntimeError: 连接失败 / SQL 执行失败（区别于「0 行」）
     """
-    db = NewApiDatabaseManager()
+    db = ActivationDatabaseManager()
     db.connect()
     if not db.conn:
         raise RuntimeError("DB 连接失败")
@@ -69,7 +70,7 @@ def _query_rows(sql: str, params: tuple) -> list:
 
 def _insert_revocation(record: dict) -> tuple[bool, str]:
     """写审计记录，返回 (ok, err_msg)"""
-    db = NewApiDatabaseManager()
+    db = ActivationDatabaseManager()
     db.connect()
     if not db.conn:
         return False, "DB 连接失败"

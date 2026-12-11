@@ -20,7 +20,7 @@ import secrets
 from typing import List, Optional
 from tools.password_encryption import encrypt_password, decrypt_password, get_encryption_key
 from tools.LoggerManager import LoggerManager
-from tools.DbScript import NewApiDatabaseManager
+from tools.DbScript import ActivationDatabaseManager
 
 logger = LoggerManager(log_file="activation_code.log")
 
@@ -163,7 +163,8 @@ class ActivationCodeManager:
     TABLE_NAME = "activation_codes"
 
     def __init__(self):
-        self.db = NewApiDatabaseManager()
+        # 2026-12-13（D-111）：激活码表已迁到 lobeai 库，不再走 new-api 的 oneapi
+        self.db = ActivationDatabaseManager()
 
     def save_codes(self, codes: List[dict]) -> dict:
         """

@@ -14,7 +14,8 @@
 """
 from __future__ import annotations
 
-from tools.DbScript import NewApiDatabaseManager
+# 2026-12-13（D-111）：activation_codes 已迁到 lobeai 库
+from tools.DbScript import ActivationDatabaseManager
 from tools.LoggerManager import LoggerManager
 
 logger = LoggerManager(log_file="plan_activation.log")
@@ -30,7 +31,7 @@ def activated_plans(email: str) -> dict:
     if not email:
         return out
     try:
-        db = NewApiDatabaseManager()
+        db = ActivationDatabaseManager()
         rows = db.execute_query(
             "SELECT DISTINCT plan_level FROM activation_codes "
             "WHERE used_at IS NOT NULL AND lower(used_by) = lower(%s)",

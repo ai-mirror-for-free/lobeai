@@ -60,7 +60,8 @@ api 套餐口径（2026-11-25 起，见 decisions.md D-035；2026-12-06 D-074 �
     旧前端仍可正常渲染（前端已去掉重复的「充值」列）。
 
 激活码口径（by_week/by_month 每桶的 recharged_by_activation_code）：
-  - 数据源：server a oneapi.activation_codes（lobeai 自建表，同库只读直查）
+  - 数据源：server a `lobeai` 库的 activation_codes（lobeai 自建表，D-111 起与
+    new-api 的 oneapi 库解耦，独立连接只读直查）
   - 口径：used_at 非空（已核销）的码，按面值 quota 折算人民币，按 used_at
     所在自然周/自然月分桶；与本请求其它字段共用同一汇率。
   - 排除表与 claude code 充值口径一致（同一批内部/测试邮箱两边同时剔除）。
@@ -86,7 +87,7 @@ import json
 from pathlib import Path
 
 from tools.LoggerManager import LoggerManager
-from tools.DbScript import NewApiDatabaseManager
+from tools.DbScript import NewApiDatabaseManager, ActivationDatabaseManager
 from tools.GetNewestRate import get_usd_cny_rate
 from services.UpdateUserQuotaRequest import _quota_to_rmb
 from services.ClaudeCodeActivation import _server_b_url, _cf_access_headers
@@ -320,7 +321,7 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
                                        excluded: list | None = None) -> dict:
     """激活码核销金额分桶（人民币），返回 {bucket: rmb}
 
-    数据源：A 端 oneapi.activation_codes（lobeai 自建表，与 tokens 同库，直查）。
+    数据源：A 端 `lobeai` 库的 activation_codes（D-111 起从 oneapi 解耦，独立连接直查）。
     口径：used_at 非空 = 已核销，面值 quota 换算人民币；分桶按 used_at。
 
     - quota 是「卖码当日汇率」折算并固化的额度（500000 quota = 1 USD），
@@ -421,19 +422,25 @@ def get_usage_summary(granularity: str = "") -> dict:
     except Exception as e:
         logger.warning(f"[usage-summary] 汇率读取失败，使用兜底: {e}")
 
+    # D-111：迁移后激活码表在 lobeai 库，与 tokens（oneapi）不同库，必须两条连接。
+    # 一条连接跑跨库 SQL 会直接 relation does not exist，且失败会被下面的
+    # try/except 当成「查询失败返回 0」吞掉，统计静默归零（所以显式分开）。
     db = NewApiDatabaseManager()
     db.connect()
+    ac_db = ActivationDatabaseManager()
+    ac_db.connect()
     try:
         # api 套餐只用于 by_plan 展示（不需要分桶，传 '' 少查两条 SQL —— A 端是弱机）
         api = _api_stats(db, "")
         cc = _cc_stats(db, excluded, granularity)
-        ac_buckets = _activation_code_recharged_buckets(db, granularity, rate, excluded)
-        ac_total_rmb = _activation_code_total(db, excluded, rate)
+        ac_buckets = _activation_code_recharged_buckets(ac_db, granularity, rate, excluded)
+        ac_total_rmb = _activation_code_total(ac_db, excluded, rate)
     except Exception as e:
         logger.error(f"[usage-summary] 查询失败: {e}")
         raise
     finally:
         db.disconnect()
+        ac_db.disconnect()
 
     # 剔除邀请返利假收入（仅 claude code，quota 原值扣除）
     try:

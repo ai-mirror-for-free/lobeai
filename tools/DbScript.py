@@ -100,3 +100,28 @@ class NewApiDatabaseManager(DatabaseManager):
             db_host=db_host, db_port=db_port,
             db_user=db_user, db_password=db_password,
         )
+
+
+class ActivationDatabaseManager(DatabaseManager):
+    """lobeai 自建业务库（激活码 / 门户用户表）管理器
+
+    2026-12-13 起 `activation_codes` / `activation_code_revocations` /
+    `users_center` 从 new-api 的 oneapi 库迁到独立库 `lobeai`
+    （deploy/decisions/decisions.md D-111）。
+
+    - 库名读 `activation_db.db_name`（缺省 "lobeai"）；
+    - host/port/user/password 继续复用 `database.*` 与 `DB_*` env（同一 PG 实例）；
+    - 与 `NewApiDatabaseManager` 分开的**唯一**理由：这些表是我们自己的营收凭证，
+      不能被 new-api 的库级备份/重建/版本升级连带影响。
+
+    调用方一律显式构造本类，不要再用 `NewApiDatabaseManager()` 查激活码表——
+    A 端切换后 oneapi 里那几张表会被删，查错连接会直接报 relation does not exist。
+    """
+    def __init__(self, env_path=".env", db_name=None,
+                 db_host=None, db_port=None, db_user=None, db_password=None):
+        super().__init__(
+            env_path,
+            db_name or get_config("activation_db.db_name", "lobeai"),
+            db_host=db_host, db_port=db_port,
+            db_user=db_user, db_password=db_password,
+        )

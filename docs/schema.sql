@@ -127,3 +127,125 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_acr_refund_code
 --  WHERE table_name = 'activation_code_revocations' ORDER BY ordinal_position;
 -- SELECT indexname FROM pg_indexes WHERE tablename = 'activation_code_revocations';
 
+
+-- =============================================================================
+-- 9) 【2026-12-13 · D-111】激活码 / 门户用户表迁出 oneapi，独立 `lobeai` 库
+-- =============================================================================
+-- 背景：`activation_codes` / `activation_code_revocations` / `users_center` 是
+-- lobeai 自建表（营收凭证 + 门户账号主数据），落在 new-api 的 oneapi 库会和
+-- new-api 的库级备份/重建/版本升级绑在一起。本次迁到独立库，代码侧改由
+-- `tools/DbScript.py:ActivationDatabaseManager` 连接（库名读
+-- config.yaml 的 `activation_db.db_name`，缺省 "lobeai"）。
+--
+-- 全部为**人工执行**（lobeai 不会自动建库/建表/搬迁）。执行顺序不可颠倒。
+-- -----------------------------------------------------------------------------
+
+-- ---- 9.1 建库（在 postgres 容器内，超级用户执行）----
+-- CREATE DATABASE lobeai;
+-- 注意：同实例（postgres:2543），不需要动 DB_HOST / DB_PORT / DB_USERNAME。
+
+-- ---- 9.2 建表（连到新库 lobeai 执行）----
+-- activation_codes：结构、列类型、唯一约束必须与 oneapi 里**完全一致**
+-- （迁移用 pg_dump，不做任何字段改写；days 恒 0 但列保留，见 D-111 理由）
+CREATE TABLE IF NOT EXISTS activation_codes (
+    id             SERIAL       NOT NULL,
+    encrypted_code VARCHAR(512) NOT NULL,
+    plan_level     VARCHAR(20)  NOT NULL,
+    days           INTEGER      NOT NULL,
+    code_id        VARCHAR(64)  NOT NULL,
+    created_at     TIMESTAMP    DEFAULT NOW(),
+    used_at        TIMESTAMP,
+    used_by        VARCHAR(200),
+    quota          INTEGER      DEFAULT 0,
+    CONSTRAINT activation_codes_pkey PRIMARY KEY (id),
+    CONSTRAINT activation_codes_code_id_key UNIQUE (code_id),
+    CONSTRAINT activation_codes_encrypted_code_key UNIQUE (encrypted_code)
+);
+
+CREATE TABLE IF NOT EXISTS activation_code_revocations (
+    id            BIGSERIAL    PRIMARY KEY,
+    code_id       VARCHAR(64)  NOT NULL,
+    email         VARCHAR(255) NOT NULL,
+    mode          VARCHAR(16)  NOT NULL,
+    code_quota    BIGINT       NOT NULL DEFAULT 0,
+    before_remain BIGINT       NOT NULL,
+    after_remain  BIGINT       NOT NULL,
+    deducted      BIGINT       NOT NULL DEFAULT 0,
+    used_quota    BIGINT,
+    token_id      BIGINT,
+    operator      VARCHAR(128),
+    reason        TEXT,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_acr_code_id ON activation_code_revocations (code_id);
+CREATE INDEX IF NOT EXISTS idx_acr_email   ON activation_code_revocations (email);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_acr_refund_code
+    ON activation_code_revocations (code_id) WHERE mode = 'refund';
+
+-- users_center：D-111 瘦身版 —— 只留 name / email / token。
+-- 删掉的五列是 OpenWebUI + new-api 套餐制（default/vip/svip 月付）时代的死列：
+--   plan_level（套餐档位，已退化为历史值）、plan_price（套餐价格）、
+--   days_left（剩余天数）、quota_left（套餐剩余额度）、recharge（累计充值）
+-- 迁移前先按 9.3 导出非零行留证。
+CREATE SEQUENCE IF NOT EXISTS users_center_id_seq AS integer START WITH 1 INCREMENT BY 1;
+CREATE TABLE IF NOT EXISTS users_center (
+    id    INTEGER      NOT NULL DEFAULT nextval('users_center_id_seq'::regclass),
+    name  VARCHAR(100) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    token VARCHAR(512),
+    CONSTRAINT users_center_pkey      PRIMARY KEY (id),
+    CONSTRAINT users_center_email_key UNIQUE (email),
+    -- token 必须允许 NULL 且唯一：注册时写 NULL（空串会撞已有空串行）
+    CONSTRAINT users_center_token_key UNIQUE (token)
+);
+ALTER SEQUENCE users_center_id_seq OWNED BY users_center.id;
+
+-- ---- 9.3 迁移数据（在 postgres 容器内执行，全程秒级）----
+-- 建议先停机：systemctl stop lobeai
+-- 备份（落 A 端 /root/backup/，禁止落在线上服务目录）：
+--   docker exec postgres pg_dump -U postgres -d oneapi \
+--     -t activation_codes -t activation_code_revocations -t users_center \
+--     -f /tmp/d111-oneapi-$(date +%Y%m%d%H%M%S).dump -Fc
+--   docker cp postgres:/tmp/d111-oneapi-*.dump /root/backup/
+--
+-- 9.3.1 两张激活码表：原样 dump → 灌入（schema 已在 9.2 建好，故用 -a 只导数据）
+--   docker exec postgres sh -c "pg_dump -U postgres -d oneapi -a \
+--     -t activation_codes -t activation_code_revocations \
+--     | psql -U postgres -d lobeai -q"
+--
+-- 9.3.2 users_center：只搬四列（五列死数据先导出留证，不搬）
+--   docker exec postgres psql -U postgres -d oneapi -c "\copy (SELECT id, name, email, token FROM users_center ORDER BY id) TO '/tmp/users_center_d111.csv' CSV HEADER"
+--   docker exec postgres psql -U postgres -d oneapi -c "\copy (SELECT * FROM users_center WHERE COALESCE(plan_price,0)<>0 OR COALESCE(days_left,0)<>0 OR COALESCE(quota_left,0)<>0 OR COALESCE(recharge,0)<>0) TO '/tmp/users_center_deadcols_d111.csv' CSV HEADER"
+--   docker cp postgres:/tmp/users_center_deadcols_d111.csv /root/backup/
+--   docker exec postgres psql -U postgres -d lobeai -c "\copy users_center (id, name, email, token) FROM '/tmp/users_center_d111.csv' CSV HEADER"
+--
+-- 9.3.3 序列对齐（\copy 不会推进序列，必须手工 setval，否则下次 INSERT 撞主键）
+--   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('activation_codes_id_seq', COALESCE((SELECT MAX(id) FROM activation_codes), 1));"
+--   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('activation_code_revocations_id_seq', COALESCE((SELECT MAX(id) FROM activation_code_revocations), 1));"
+--   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('users_center_id_seq', COALESCE((SELECT MAX(id) FROM users_center), 1));"
+
+-- ---- 9.4 校验（三项必须全部相等，否则不要起服、直接回滚）----
+-- SELECT count(*), count(used_at), COALESCE(SUM(quota),0) FROM activation_codes;      -- lobeai
+-- SELECT count(*), count(used_at), COALESCE(SUM(quota),0) FROM activation_codes;      -- oneapi（对比）
+-- SELECT count(*) FROM activation_code_revocations;                                    -- 两边对比（2026-12-13: 1）
+-- SELECT count(*) FROM users_center;                                                   -- 两边对比（2026-12-13: 978）
+
+-- ---- 9.5 切配置 + 起服 ----
+-- lobeai/config/config.yaml 增加：
+--   activation_db:
+--     db_name: "lobeai"
+-- systemctl start lobeai
+-- 验收：后台「激活码统计」页与历史数字一致；生成/兑换/lookup/revoke 各跑一次。
+
+-- ---- 9.6 全功能验收通过后 DROP 旧表（D-111 第 7 条）----
+-- ⚠️ 只在确认新库读写正常后执行；执行前确认 9.3 的备份已落到 /root/backup/
+-- DROP TABLE IF EXISTS activation_codes;
+-- DROP TABLE IF EXISTS activation_code_revocations;
+-- DROP TABLE IF EXISTS users_center;
+-- （在 oneapi 库执行，不是 lobeai 库）
+
+-- ---- 9.7 回滚 ----
+-- 删掉 config.yaml 的 activation_db 段 → systemctl restart lobeai（oneapi 旧表未 DROP 时
+-- 立即生效）。若 9.6 已删表：先从 9.3 的 /root/backup/ dump 恢复 oneapi，再删配置段。
+-- 注意切换后写入 lobeai 的新激活码不会自动回灌 oneapi，需按 code_id 手工补。

@@ -30,6 +30,12 @@ database:
   db_name: "oneapi_rc45"
   username: "postgres"
 
+# --- 激活码库（lobeai 库，2026-12-13 从 oneapi 独立，D-111）---
+# dev：本机 pg-claude-dev 容器里的 lobeai 库（与 database 同实例，只换库名）。
+# 建库/建表见 lobeai/docs/schema.sql 第 9 节。
+activation_db:
+  db_name: "lobeai"
+
 # --- NewAPI 管理端 ---
 # dev（2026-11-21）：指向本机 new-api-dev（127.0.0.1:25142）。
 #   旧值 154.64.231.128:25142 是 A 端公网，A 端已开防火墙，本机直连不通（超时），

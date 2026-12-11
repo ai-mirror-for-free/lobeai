@@ -13,7 +13,8 @@ A 端 `users.quota`，两套池子互不相通（D-097「明确不做」第一�
 """
 from __future__ import annotations
 
-from tools.DbScript import NewApiDatabaseManager
+# 2026-12-13（D-111）：累计充值求和读 lobeai 库的 activation_codes
+from tools.DbScript import ActivationDatabaseManager
 from tools.GetNewestRate import get_usd_cny_rate
 from tools.LoggerManager import LoggerManager
 
@@ -58,7 +59,7 @@ def get_wallet(email: str) -> dict:
 
     # 累计充值：API 套餐激活码（只算 api 这一种）
     try:
-        db = NewApiDatabaseManager()
+        db = ActivationDatabaseManager()
         rows = db.execute_query(
             "SELECT COALESCE(sum(quota), 0) FROM activation_codes "
             "WHERE plan_level = 'api' AND used_at IS NOT NULL AND lower(used_by) = lower(%s)",
