@@ -84,7 +84,8 @@ def _normalize_task(task: list) -> dict | None:
 
 
 def batch_generate_activation_codes(
-    tasks: list[list]
+    tasks: list[list],
+    is_gift: bool = False,
 ) -> dict:
     """
     批量生成激活码并存储到数据库
@@ -92,12 +93,15 @@ def batch_generate_activation_codes(
     Args:
         tasks: 每个元素仅支持
           - ["claude code", 0, count, price]      (claude code, price 人民币)
+        is_gift: 本批是否为赠送码（D-112）。赠送码兑换后照常给额度，
+                 但不计入营收统计（usage-summary），只计入“赠送总额”。
 
     Returns:
         生成结果摘要（含 details[].price 人民币、details[].quota 实际额度单位、
         codes[].quota 实际额度单位）
     """
     manager = ActivationCodeManager()
+    is_gift = bool(is_gift)
 
     total_generated = 0
     total_saved = 0
@@ -138,6 +142,7 @@ def batch_generate_activation_codes(
                 "days": days,
                 "quota": quota,
                 "code_id": parsed["code_id"],
+                "is_gift": is_gift,
             })
             total_generated += 1
 
@@ -147,6 +152,7 @@ def batch_generate_activation_codes(
                 "plan_level": plan_level,
                 "days": days,
                 "quota": quota,
+                "is_gift": is_gift,
             })
 
             # 每100条批量存储
@@ -173,13 +179,14 @@ def batch_generate_activation_codes(
         result_item = {
             "plan_level": plan_level,
             "days": days,
+            "is_gift": is_gift,
             "generated": count,
             "price_rmb": round(price_rmb, 2),
             "quota": quota,
         }
         logger.info(
             f"生成 {count} 个 {plan_level} 激活码: "
-            f"{plan_level} + price={price_rmb}元 (quota={quota})"
+            f"{plan_level} + price={price_rmb}元 (quota={quota}) is_gift={is_gift}"
         )
         results.append(result_item)
 
@@ -189,6 +196,7 @@ def batch_generate_activation_codes(
         "status": len(errors) == 0,
         "total_generated": total_generated,
         "total_saved": total_saved,
+        "is_gift": is_gift,
         "details": results,
         "codes": codes_list,
     }

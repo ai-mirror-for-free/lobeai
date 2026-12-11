@@ -259,3 +259,37 @@ ALTER SEQUENCE users_center_id_seq OWNED BY users_center.id;
 -- 删掉 config.yaml 的 activation_db 段 → systemctl restart lobeai（oneapi 旧表未 DROP 时
 -- 立即生效）。若 9.6 已删表：先从 9.3 的 /root/backup/ dump 恢复 oneapi，再删配置段。
 -- 注意切换后写入 lobeai 的新激活码不会自动回灌 oneapi，需按 code_id 手工补。
+
+-- ============================================================================
+-- 10. 赠送码标记（D-112，2026-12-13）
+-- ============================================================================
+-- 背景：后台无法区分「赠送」与「购买」；赠送码虽然照常发额度，但不算营收。
+--
+-- ---- 10.1 加列（线上 lobeai 库已执行）----
+-- ALTER TABLE activation_codes
+--   ADD COLUMN is_gift BOOLEAN NOT NULL DEFAULT false;
+-- COMMENT ON COLUMN activation_codes.is_gift IS 'true=赠送码，不计入营收统计（D-112）';
+--
+-- 不建索引：全表 2.5k 行，统计本来就全表扫。
+-- 不进签名 payload：is_gift 只是统计标记，兑换流程本来就按 code_id 查库，
+--   加进 payload 会让存量码段数校验多一条分支，收益为零。
+--
+-- ---- 10.2 存量回填（可选，先确认判据再执行）----
+-- 默认全部 false。要把历史某批标为赠送时，先用 SELECT 确认命中行数，再 UPDATE：
+--   SELECT count(*), COALESCE(SUM(quota),0) FROM activation_codes
+--    WHERE <判据>;                                  -- 先看数量与面额
+--   UPDATE activation_codes SET is_gift = true
+--    WHERE <判据>;                                  -- 再改
+-- ⚠️ 回填会直接改变后台历史营收数字，执行前先落一份本地备份（见 AGENTS 第 11 条：
+--    备份一律放代码服务器仓库根 backup/，不要在服务器上留 dump）。
+--
+-- ---- 10.3 统计口径（D-112）----
+-- /api/admin/usage-summary：
+--   summary.total_recharged = tokens 口径合计 − 赠送额（赠送不算营收）
+--   by_plan = api（激活码核销口径） / claude code（激活码核销口径） /
+--             赠送总额（不计营收） / 其他来源
+--   分桶 by_week/by_month 的 recharged 只含售卖码，不含赠送
+-- /api/admin/activation-codes/stats：
+--   分组键加 is_gift（售卖/赠送分行），summary 加 gift_total / gift_used /
+--   gift_available / gift_used_rmb
+-- 复查：test/gift-codes-d112/verify.py（25 项断言，含口径自洽与分桶排除）

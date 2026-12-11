@@ -42,6 +42,8 @@ class GenerateActivationCodesRequest(BaseModel):
     username: Optional[str] = None  # 管理员用户名
     password: Optional[str] = None  # 管理员密码
     tasks: list[list] = []  # 格式: [["claude code", 0, count, price], ...]
+    # D-112（2026-12-13）：本批是否赠送码。赠送码不计入营收统计，只计赠送总额。
+    is_gift: bool = False
 
 
 class AdminAuthRequest(BaseModel):
@@ -59,6 +61,7 @@ class AdminLoginRequest(BaseModel):
 
 class ActivationCodeStatsRequest(BaseModel):
     """激活码统计查询请求"""
+
     username: Optional[str] = None
     password: Optional[str] = None
 

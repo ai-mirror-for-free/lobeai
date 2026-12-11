@@ -189,7 +189,8 @@ async def generate_activation_codes(
     from services.GenerateActivationCodes import batch_generate_activation_codes
 
     return batch_generate_activation_codes(
-        tasks=request.tasks
+        tasks=request.tasks,
+        is_gift=request.is_gift,
     )
 
 
@@ -241,9 +242,10 @@ async def get_activation_codes_stats(
 ):
     """
     【管理员】查询激活码统计信息
-    返回每种套餐(plan_level + days + 取整价格)的总数、已使用数量、剩余数量。
+    返回每种套餐(plan_level + days + 取整价格 + 是否赠送)的总数、已使用数量、剩余数量。
     汇率波动导致同一取整价格下原始 quota 有微小差异的多批激活码合并为一行,
     额度列显示该组内任意一个原始 quota。
+    D-112：`is_gift` 参与分组（赠送与售卖分行），summary 额外给出赠送张数/已核销赠送面额。
     """
     from collections import defaultdict
     from tools.ActivationCodeManager import ActivationCodeManager
@@ -252,13 +254,14 @@ async def get_activation_codes_stats(
     manager = ActivationCodeManager()
     stats = manager.get_stats_by_plan()
 
-    # 按取整后的面额重新分组: 同一 (plan_level, days, 取整价格) 视为同一批次
+    # 按取整后的面额重新分组: 同一 (plan_level, days, 取整价格, is_gift) 视为同一批次
+    # D-112：赠送与售卖必须分行（不然后台无法区分），所以分组键带上 is_gift。
     groups = defaultdict(
         lambda: {"quota": None, "quota_rmb": 0, "total": 0, "used": 0, "available": 0}
     )
     for s in stats:
         rmb = round(_quota_to_rmb(s.get("quota")))
-        g = groups[(s["plan_level"], s["days"], rmb)]
+        g = groups[(s["plan_level"], s["days"], rmb, bool(s.get("is_gift")))]
         g["quota_rmb"] = rmb
         if g["quota"] is None:
             g["quota"] = s["quota"]
@@ -272,6 +275,7 @@ async def get_activation_codes_stats(
             "days": k[1],
             "quota": g["quota"] or 0,
             "quota_rmb": g["quota_rmb"],
+            "is_gift": k[3],
             "total": g["total"],
             "used": g["used"],
             "available": g["available"],
@@ -284,12 +288,24 @@ async def get_activation_codes_stats(
     used_all = sum(s["used"] for s in merged_stats)
     available_all = sum(s["available"] for s in merged_stats)
 
+    # D-112：赠送汇总（跨 plan_level，只算已核销面额，与 usage-summary 赠送口径一致）
+    gift_rows = [s for s in merged_stats if s["is_gift"]]
+    gift_total_cnt = sum(s["total"] for s in gift_rows)
+    gift_used_cnt = sum(s["used"] for s in gift_rows)
+    gift_available_cnt = sum(s["available"] for s in gift_rows)
+    # 面额按 quota 逐行求和再折算，避免「取整面额 × 张数」的误差
+    gift_used_rmb = round(_quota_to_rmb(manager.sum_used_quota(is_gift=True)))
+
     return {
         "stats": merged_stats,
         "summary": {
             "total": total_all,
             "used": used_all,
             "available": available_all,
+            "gift_total": gift_total_cnt,
+            "gift_used": gift_used_cnt,
+            "gift_available": gift_available_cnt,
+            "gift_used_rmb": gift_used_rmb,
         }
     }
 

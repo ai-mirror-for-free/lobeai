@@ -157,6 +157,8 @@ def random_activation_code(
         "message": routed.get("message", "激活成功"),
         "plan_info": {
             "plan_level": plan_level,
+            # D-112：赠送码兑换仍然正常发额度，只是不计入营收统计
+            "is_gift": bool(plan_info.get("is_gift")),
             "token_key": routed.get("token_key"),
             "name": routed.get("name"),
             "group": routed.get("group"),

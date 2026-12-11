@@ -278,6 +278,8 @@ def lookup_activation_code(code: str) -> dict:
             "plan_level": record["plan_level"],
             "days": int(record["days"] or 0),
             "quota": quota,
+            # D-112：赠送码（不计入营收统计）
+            "is_gift": bool(record.get("is_gift")),
             # image 码的 quota 字段承载「积分」而不是 new-api 额度，不换算人民币
             "quota_rmb": None if record["plan_level"] == IMAGE_PLAN_LEVEL else _rmb(quota),
             "created_at": record["created_at"].isoformat() if record["created_at"] else None,

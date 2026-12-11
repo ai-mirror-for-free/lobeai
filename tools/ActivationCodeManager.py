@@ -172,8 +172,9 @@ class ActivationCodeManager:
 
         Args:
             codes: [{"code": "...", "plan_level": "...", "days": ..., "code_id": "...",
-                     "quota": ...}, ...]
+                     "quota": ..., "is_gift": False}, ...]
                  quota 可省略（默认 0，向后兼容套餐码）
+                 is_gift 可省略（默认 False；D-112：赠送码不计入营收）
 
         Returns:
             {
@@ -187,8 +188,8 @@ class ActivationCodeManager:
             encrypted = encrypt_password(item["code"])
             quota = int(item.get("quota", 0) or 0)
             sql = f"""
-            INSERT INTO {self.TABLE_NAME} (encrypted_code, plan_level, days, code_id, quota)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO {self.TABLE_NAME} (encrypted_code, plan_level, days, code_id, quota, is_gift)
+            VALUES (%s, %s, %s, %s, %s, %s)
             ON CONFLICT (code_id) DO NOTHING
             """
             ok = self.db.execute_command(sql, (
@@ -197,6 +198,7 @@ class ActivationCodeManager:
                 item["days"],
                 item["code_id"],
                 quota,
+                bool(item.get("is_gift", False)),
             ))
             if ok:
                 result["success"].append(item["code_id"])
@@ -235,7 +237,7 @@ class ActivationCodeManager:
             raise RuntimeError("DB 连接失败")
         sql = (
             f"SELECT id, encrypted_code, plan_level, days, quota, "
-            f"created_at, used_at, used_by FROM {self.TABLE_NAME} WHERE code_id = %s"
+            f"created_at, used_at, used_by, is_gift FROM {self.TABLE_NAME} WHERE code_id = %s"
         )
         logger.info(
             f"[find_by_code_id] 执行查询: code_id={code_id[:16]}..., "
@@ -269,7 +271,7 @@ class ActivationCodeManager:
         row = results[0]
         logger.info(
             f"[find_by_code_id] 命中: id={row[0]}, plan_level={row[2]}, "
-            f"days={row[3]}, quota={row[4]}, used_at={row[6]}"
+            f"days={row[3]}, quota={row[4]}, used_at={row[6]}, is_gift={row[8] if len(row) > 8 else False}"
         )
         return {
             "id": row[0],
@@ -280,6 +282,7 @@ class ActivationCodeManager:
             "created_at": row[5],
             "used_at": row[6],
             "used_by": row[7],
+            "is_gift": bool(row[8]) if len(row) > 8 else False,
         }
 
     def mark_as_used(self, code_id: str, used_by: str):
@@ -299,24 +302,24 @@ class ActivationCodeManager:
     def get_stats_by_plan(self) -> list[dict]:
         """
         按套餐统计激活码信息
-        同一 plan_level + days + quota 视为同一批次
+        同一 plan_level + days + quota + is_gift 视为同一批次（D-112：赠送单独成行）
 
         Returns:
             [
-                {"plan_level": "default", "days": 30, "quota": 0, "total": 10, "used": 2, "available": 8},
-                {"plan_level": "claude code", "days": 0, "quota": 500000, "total": 5, "used": 1, "available": 4},
+                {"plan_level": "default", "days": 30, "quota": 0, "is_gift": False,
+                 "total": 10, "used": 2, "available": 8},
                 ...
             ]
         """
         self.db.connect()
         sql = f"""
-            SELECT plan_level, days, COALESCE(quota, 0) AS quota,
+            SELECT plan_level, days, COALESCE(quota, 0) AS quota, is_gift,
                    COUNT(*) as total,
                    COUNT(used_at) as used,
                    COUNT(*) - COUNT(used_at) as available
             FROM {self.TABLE_NAME}
-            GROUP BY plan_level, days, COALESCE(quota, 0)
-            ORDER BY plan_level, days, COALESCE(quota, 0)
+            GROUP BY plan_level, days, COALESCE(quota, 0), is_gift
+            ORDER BY plan_level, days, COALESCE(quota, 0), is_gift
         """
         results = self.db.execute_query(sql)
         self.db.disconnect()
@@ -329,12 +332,31 @@ class ActivationCodeManager:
                 "plan_level": row[0],
                 "days": row[1],
                 "quota": row[2],
-                "total": row[3],
-                "used": row[4],
-                "available": row[5],
+                "is_gift": bool(row[3]),
+                "total": row[4],
+                "used": row[5],
+                "available": row[6],
             }
             for row in results
         ]
+
+    def sum_used_quota(self, is_gift: bool | None = None) -> int:
+        """已核销（used_at 非空）激活码的面额总和（quota 原值，未换算人民币）
+
+        D-112：is_gift=True 取赠送码，False 取售卖码，None 取全部。
+        失败返回 0（不抛），与其它只读统计方法一致。
+        """
+        self.db.connect()
+        sql = f"SELECT COALESCE(SUM(quota), 0) FROM {self.TABLE_NAME} WHERE used_at IS NOT NULL"
+        params: tuple = ()
+        if is_gift is not None:
+            sql += " AND is_gift = %s"
+            params = (bool(is_gift),)
+        rows = self.db.execute_query(sql, params or None)
+        self.db.disconnect()
+        if rows and rows[0] and rows[0][0] is not None:
+            return int(rows[0][0])
+        return 0
 
     def random_code(self, code: str, used_by: str) -> tuple[bool, str, dict]:
         """
@@ -442,4 +464,6 @@ class ActivationCodeManager:
             "days": parsed["days"],
             "code_id": code_id,
             "quota": parsed["quota"],
+            # D-112：赠送标记只在库里（不进签名 payload），从这里透传给兑换流程
+            "is_gift": bool(db_record.get("is_gift")),
         }

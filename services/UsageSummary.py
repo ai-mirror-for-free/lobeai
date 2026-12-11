@@ -77,6 +77,19 @@ api 套餐口径（2026-11-25 起，见 decisions.md D-035；2026-12-06 D-074 �
   - 取整：与 recharged 同风格 —— 每桶先按 quota 求和，再折算人民币并
     四舍五入到整元（整元取整后求和）。
 
+D-112（2026-12-13）口径变更 —— 赠送码与 api 合并：
+  - api 与 claude code 都按「激活码核销额」算充值（api 不再用 tokens 面值口径，
+    因为它已改成「买激活码 → 进钱包 → 自助建 key」，面值口径会把库存当收入）；
+    两者都计入 summary 合计，消耗也不再分产品形态（B 端 + A 端相加）。
+  - `is_gift = true` 的赠送码不计营收：单列一行「赠送总额（不计营收）」，
+    不进 summary；它确实进了用户额度，所以「其他来源」反算时要把它从 tokens
+    口径里减掉，否则赠送会被算成「其他来源」凭空抬高合计。
+    summary.total_recharged = tokens 口径合计 − 赠送额。
+  - 分桶（by_week/by_month）的 recharged 列只含售卖激活码，不含赠送；
+    赠送只给总额，不分桶。
+  - 撤销（refund/reset）不回溯 used_at，所以「累计赠送」= 历史核销面额，
+    会包含已撤销的赠送（与营收口径对称，D-112 讨论结论）。
+
 排除表：data/excluded_emails.json，{"emails": [...]}，仅限 claude code 套餐统计。
 
 扣除：claude code 累计充值需剔除邀请返利的假收入（claude_agent.invite_rewards.reward_quota），
@@ -100,6 +113,8 @@ EXCLUDED_FILE = Path(__file__).resolve().parent.parent / "data" / "excluded_emai
 API = "api"
 CLAUDE_CODE = "claude code"
 OTHER_SOURCE = "其他来源（直充/返利/扣减）"
+# D-112：赠送总额单独一行，不计入 summary 合计（前端置灰展示）
+GIFT_SOURCE = "赠送总额（不计营收）"
 
 
 def _get_agent_db():
@@ -342,7 +357,12 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
 
     # D-074：只统计 claude code 码；同表还有 plan_level='image' 的图片站积分码
     # （quota = 积分数量），不排除会被当额度折算污染金额。
-    where = "used_at IS NOT NULL AND plan_level = 'claude code'"
+    # D-112：api 码（plan_level='api'）也计入（api 营收已改为激活码核销口径）；
+    # 赠送码（is_gift）不计入营收分桶，只在赠送总额里体现。
+    where = (
+        "used_at IS NOT NULL AND plan_level IN ('claude code', 'api') "
+        "AND is_gift = false"
+    )
     params: list = []
     if excluded:
         placeholders = ",".join(["%s"] * len(excluded))
@@ -374,14 +394,30 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
     return buckets
 
 
-def _activation_code_total(db, excluded: list, rate: float | None = None) -> int:
-    """激活码已核销面值总额（人民币，整元）——与分桶同口径（同排除表）
+def _activation_code_totals(db, excluded: list, rate: float | None = None) -> dict:
+    """激活码已核销面额按 plan_level × is_gift 拆分（人民币，整元）
 
-    仅取总额（不分桶），供 by_plan 的「claude code 充值」行使用。
-    失败返回 0，不影响主统计。
+    D-112 口径：
+      - 售卖码（is_gift=false） → 计入对应套餐的「累计充值」
+      - 赠送码（is_gift=true）  → 单列「赠送总额（不计营收）」，不进合计
+      - plan_level='image' 的图片站积分码不参与（已下线，quota 是积分不是额度）
+
+    Returns:
+        {
+          "sale_by_plan": {"claude code": rmb, "api": rmb},
+          "gift_by_plan": {"claude code": rmb, "api": rmb},
+          "sale_total": rmb, "gift_total": rmb, "all_total": rmb,
+        }
+    失败返回全 0，不影响主统计。
     """
-    # D-074：与分桶同口径，只统计 claude code 码（排除图片站积分码）
-    where = "used_at IS NOT NULL AND plan_level = 'claude code'"
+    empty = {
+        "sale_by_plan": {},
+        "gift_by_plan": {},
+        "sale_total": 0,
+        "gift_total": 0,
+        "all_total": 0,
+    }
+    where = "used_at IS NOT NULL AND plan_level IN ('claude code', 'api')"
     params: list = []
     if excluded:
         placeholders = ",".join(["%s"] * len(excluded))
@@ -389,7 +425,8 @@ def _activation_code_total(db, excluded: list, rate: float | None = None) -> int
         params = list(excluded)
     try:
         rows = db.execute_query(
-            f"SELECT COALESCE(SUM(quota), 0) FROM activation_codes WHERE {where}",
+            f"SELECT plan_level, is_gift, COALESCE(SUM(quota), 0) "
+            f"FROM activation_codes WHERE {where} GROUP BY 1, 2",
             params or None,
         ) or []
     except Exception as e:
@@ -399,9 +436,33 @@ def _activation_code_total(db, excluded: list, rate: float | None = None) -> int
                 db.conn.rollback()
         except Exception:
             pass
-        return 0
-    quota = int(rows[0][0] or 0) if rows else 0
-    return int(round(_quota_to_rmb(quota, rate)))
+        return empty
+
+    sale_quota: dict[str, int] = {}
+    gift_quota: dict[str, int] = {}
+    for plan_level, is_gift, quota in rows:
+        target = gift_quota if is_gift else sale_quota
+        key = str(plan_level)
+        target[key] = target.get(key, 0) + int(quota or 0)
+
+    def _rmb_map(m):
+        return {k: int(round(_quota_to_rmb(v, rate))) for k, v in m.items()}
+
+    sale_by_plan = _rmb_map(sale_quota)
+    gift_by_plan = _rmb_map(gift_quota)
+    sale_total = sum(sale_by_plan.values())
+    gift_total = sum(gift_by_plan.values())
+    logger.info(
+        f"[usage-summary] 激活码面额 sale={sale_total}({sale_by_plan}) "
+        f"gift={gift_total}({gift_by_plan})"
+    )
+    return {
+        "sale_by_plan": sale_by_plan,
+        "gift_by_plan": gift_by_plan,
+        "sale_total": sale_total,
+        "gift_total": gift_total,
+        "all_total": sale_total + gift_total,
+    }
 
 
 def get_usage_summary(granularity: str = "") -> dict:
@@ -430,11 +491,12 @@ def get_usage_summary(granularity: str = "") -> dict:
     ac_db = ActivationDatabaseManager()
     ac_db.connect()
     try:
-        # api 套餐只用于 by_plan 展示（不需要分桶，传 '' 少查两条 SQL —— A 端是弱机）
-        api = _api_stats(db, "")
+        # D-112：api 与 claude code 口径对齐，都按激活码核销额算充值；
+        # api 的消耗分桶也需要（合并后「消耗」不再分产品形态），所以传 granularity。
+        api = _api_stats(db, granularity)
         cc = _cc_stats(db, excluded, granularity)
         ac_buckets = _activation_code_recharged_buckets(ac_db, granularity, rate, excluded)
-        ac_total_rmb = _activation_code_total(ac_db, excluded, rate)
+        ac = _activation_code_totals(ac_db, excluded, rate)
     except Exception as e:
         logger.error(f"[usage-summary] 查询失败: {e}")
         raise
@@ -459,30 +521,51 @@ def get_usage_summary(granularity: str = "") -> dict:
         logger.warning(f"[usage-summary] 剔除邀请假收入失败（忽略）: {e}")
 
     # 取整规则：充值取整到整元后求和；消耗保留 2 位小数
-    api_row = {
-        "type": API,
-        "total_recharged": round(_quota_to_rmb(api["total_recharged"], rate)),
-        "total_consumed": _quota_to_rmb(api["total_consumed"], rate),
-        # 本次统计覆盖的销售分组（2026-12 起可能不止一个，后台展示/排障用）
-        "groups": api.get("groups", []),
-    }
+    #
+    # D-112（2026-12-13）口径变更：
+    #   1. api 与 claude code 都按「激活码核销额」算充值（api 不再用 token 面值口径），
+    #      两者都计入 summary 合计；
+    #   2. 赠送码（is_gift）不计营收，单列一行；它确实进了用户额度，
+    #      所以「其他来源」反算时必须把它从 tokens 口径里减掉，否则赠送会被
+    #      当成「其他来源」凭空抬高合计（summary 合计 = tokens 口径 − 赠送额）。
+    api_consumed_rmb = _quota_to_rmb(api["total_consumed"], rate)
+    api_tokens_rmb = round(_quota_to_rmb(api["total_recharged"], rate))
+    api_sale_rmb = ac["sale_by_plan"].get(API, 0)
+    api_gift_rmb = ac["gift_by_plan"].get(API, 0)
     cc_consumed_rmb = _quota_to_rmb(cc["total_consumed"], rate)
     # tokens 口径全量（扣邀请返利/排除表后）——用于反算「其他来源」
     cc_tokens_rmb = round(_quota_to_rmb(cc["total_recharged"], rate))
-    # 其他来源（历史直充/邀请返利/扣减）= tokens 口径 − 激活码核销口径，只给一个总数
-    cc_other_rmb = cc_tokens_rmb - ac_total_rmb
+    cc_sale_rmb = ac["sale_by_plan"].get(CLAUDE_CODE, 0)
+    cc_gift_rmb = ac["gift_by_plan"].get(CLAUDE_CODE, 0)
+    # 其他来源（历史直充/邀请返利/扣减）= tokens 口径 − 该产品激活码全部（含赠送）
+    api_other_rmb = api_tokens_rmb - api_sale_rmb - api_gift_rmb
+    cc_other_rmb = cc_tokens_rmb - cc_sale_rmb - cc_gift_rmb
 
-    # by_plan：api 仅展示；claude code 按激活码核销口径；其他来源单列一行（D-036）
+    api_row = {
+        "type": API,
+        "total_recharged": api_sale_rmb,
+        "total_consumed": api_consumed_rmb,
+        # 本次统计覆盖的销售分组（2026-12 起可能不止一个，后台展示/排障用）
+        "groups": api.get("groups", []),
+    }
+
+    # by_plan（D-112）：api / claude code / 赠送总额 / 其他来源，四行相加 =
+    # summary 合计 + 赠送（赠送行标「不计营收」，前端置灰）
     by_plan = [
         api_row,
         {
             "type": CLAUDE_CODE,
-            "total_recharged": ac_total_rmb,
+            "total_recharged": cc_sale_rmb,
             "total_consumed": cc_consumed_rmb,
         },
         {
+            "type": GIFT_SOURCE,
+            "total_recharged": ac["gift_total"],
+            "total_consumed": 0.0,
+        },
+        {
             "type": OTHER_SOURCE,
-            "total_recharged": cc_other_rmb,
+            "total_recharged": api_other_rmb + cc_other_rmb,
             "total_consumed": 0.0,
         },
     ]
@@ -490,10 +573,13 @@ def get_usage_summary(granularity: str = "") -> dict:
     result = {
         "currency": "CNY",
         "summary": {
-            # 合计 = claude code 真实充值（激活码核销 + 其他来源）= tokens 口径；
-            # 与分桶之和差一个「其他来源」（不分期，量级约 ¥100 以内）
-            "total_recharged": round(ac_total_rmb + cc_other_rmb),
-            "total_consumed": round(cc_consumed_rmb, 2),
+            # 合计 = 售卖激活码（api + claude code）+ 其他来源
+            # = tokens 口径合计 − 赠送额；与分桶之和差一个「其他来源」（不分期）
+            "total_recharged": round(ac["sale_total"] + api_other_rmb + cc_other_rmb),
+            # D-112：消耗不再分产品形态，api + claude code 相加
+            "total_consumed": round(cc_consumed_rmb + api_consumed_rmb, 2),
+            # 赠送总额单独给（不计入上面的合计）
+            "gift_recharged": ac["gift_total"],
         },
         "by_plan": by_plan,
     }
@@ -508,6 +594,10 @@ def get_usage_summary(granularity: str = "") -> dict:
             m["recharged"] = rmb
             m["recharged_by_activation_code"] = rmb
         for bk, quota in cc["consumed_buckets"].items():
+            m = merged.setdefault(bk, {"recharged": 0, "consumed": 0.0})
+            m["consumed"] += _quota_to_rmb(quota, rate)
+        # D-112：消耗合并产品形态 —— api 侧消耗也进同一列
+        for bk, quota in (api.get("consumed_buckets") or {}).items():
             m = merged.setdefault(bk, {"recharged": 0, "consumed": 0.0})
             m["consumed"] += _quota_to_rmb(quota, rate)
 
