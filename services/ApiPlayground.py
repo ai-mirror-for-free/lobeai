@@ -134,6 +134,19 @@ def _build_body(payload: PlaygroundChatRequest) -> dict:
 
 
 def _stream_chunks(resp: requests.Response):
+    """透传上游 SSE。
+
+    生图时正文里的 `data:image/...;base64,...` 有几 MB，移动弱网收不全 →
+    交给 PlaygroundImages 按行改写为 R2 URL（D-119）。开关关闭 / 上传失败都原样透传。
+    委派放在这里而不是另一处是为了让 `playground_chat` 保持零改动（可控回滚：
+    把 `api_console.image_offload.enabled` 设为 false 即回到旧行为）。
+    """
+    from services.PlaygroundImages import enabled as _img_offload_enabled, rewrite_stream
+
+    if _img_offload_enabled():
+        yield from rewrite_stream(resp)
+        return
+
     try:
         for chunk in resp.iter_content(chunk_size=2048):
             if chunk:
