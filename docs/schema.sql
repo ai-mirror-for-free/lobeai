@@ -144,9 +144,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_acr_refund_code
 -- CREATE DATABASE lobeai;
 -- 注意：同实例（postgres:2543），不需要动 DB_HOST / DB_PORT / DB_USERNAME。
 
--- ---- 9.2 建表（连到新库 lobeai 执行）----
--- activation_codes：结构、列类型、唯一约束必须与 oneapi 里**完全一致**
--- （迁移用 pg_dump，不做任何字段改写；days 恒 0 但列保留，见 D-111 理由）
+-- ---- 9.2 建表：**优先用 pg_dump 复制结构**，不要手抄 ----
+-- 理由（2026-12-13 实操结论）：
+--   1) 手抄 DDL 有写错类型/nullable/默认值的风险，dump 出来的结构与 oneapi 100% 一致；
+--   2) 2026-12-13 线上就是这么建的，逐列比对（information_schema.columns）完全一致。
+--
+--   docker exec postgres sh -c "pg_dump -U postgres -d oneapi -s --no-owner --no-privileges \
+--     -t activation_codes -t activation_code_revocations -t users_center \
+--     | psql -U postgres -d lobeai -q"
+--
+--   # users_center 瘦身（D-111）：删掉五个套餐制死列
+--   docker exec postgres psql -U postgres -d lobeai -c \
+--     "ALTER TABLE users_center DROP COLUMN plan_level, DROP COLUMN plan_price, DROP COLUMN days_left, DROP COLUMN quota_left, DROP COLUMN recharge;"
+--
+-- ⚠️ psql 交互坑（2026-12-13 踩过）：`docker exec -i postgres psql ...` **不带 -t 时没有 TTY**，
+--    psql 进入非交互批处理模式：不打印提示符、不回显输入、语句必须见到 `;` 才执行。
+--    屏幕上什么都没出现并不等于卡死。要交互就加 `-t`：`docker exec -it postgres psql ...`；
+--    要批量执行就用 heredoc：`docker exec -i postgres psql -U postgres -d lobeai <<'SQL' ... SQL`。
+--
+-- 下面这段手写 DDL 仅作「空环境从零建表」的参考（等价于上面 dump 的结果），线上迁移不用它：
+/*
 CREATE TABLE IF NOT EXISTS activation_codes (
     id             SERIAL       NOT NULL,
     encrypted_code VARCHAR(512) NOT NULL,
@@ -177,17 +194,11 @@ CREATE TABLE IF NOT EXISTS activation_code_revocations (
     reason        TEXT,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
-
 CREATE INDEX IF NOT EXISTS idx_acr_code_id ON activation_code_revocations (code_id);
 CREATE INDEX IF NOT EXISTS idx_acr_email   ON activation_code_revocations (email);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_acr_refund_code
     ON activation_code_revocations (code_id) WHERE mode = 'refund';
 
--- users_center：D-111 瘦身版 —— 只留 name / email / token。
--- 删掉的五列是 OpenWebUI + new-api 套餐制（default/vip/svip 月付）时代的死列：
---   plan_level（套餐档位，已退化为历史值）、plan_price（套餐价格）、
---   days_left（剩余天数）、quota_left（套餐剩余额度）、recharge（累计充值）
--- 迁移前先按 9.3 导出非零行留证。
 CREATE SEQUENCE IF NOT EXISTS users_center_id_seq AS integer START WITH 1 INCREMENT BY 1;
 CREATE TABLE IF NOT EXISTS users_center (
     id    INTEGER      NOT NULL DEFAULT nextval('users_center_id_seq'::regclass),
@@ -200,30 +211,29 @@ CREATE TABLE IF NOT EXISTS users_center (
     CONSTRAINT users_center_token_key UNIQUE (token)
 );
 ALTER SEQUENCE users_center_id_seq OWNED BY users_center.id;
+*/
 
--- ---- 9.3 迁移数据（在 postgres 容器内执行，全程秒级）----
--- 建议先停机：systemctl stop lobeai
--- 备份（落 A 端 /root/backup/，禁止落在线上服务目录）：
---   docker exec postgres pg_dump -U postgres -d oneapi \
---     -t activation_codes -t activation_code_revocations -t users_center \
---     -f /tmp/d111-oneapi-$(date +%Y%m%d%H%M%S).dump -Fc
---   docker cp postgres:/tmp/d111-oneapi-*.dump /root/backup/
+-- ---- 9.3 迁移数据（秒级；**不要在服务器上做备份**）----
+-- 【备份规则】AGENTS.md 第 11 条：备份一律落**本地**仓库根 backup/（backup/* 已 gitignore），
+--   禁止在线上目录留备份文件。而且本步骤**不需要备份**——oneapi 旧表在 9.6 DROP 之前
+--   一直完好，本身就是最完整的备份。唯一不可逆点（DROP）之前由代码服务器执行：
+--     cd /root/projects/claude-web
+--     ssh -p 2222 root@<A> "docker exec postgres pg_dump -U postgres -d oneapi -Fc \
+--       -t activation_codes -t activation_code_revocations -t users_center" \
+--       > backup/oneapi.d111-users.$(date +%Y%m%d%H%M%S).bak
 --
--- 9.3.1 两张激活码表：原样 dump → 灌入（schema 已在 9.2 建好，故用 -a 只导数据）
+-- 9.3.1 两张激活码表（pg_dump -a 自带 setval，序列会自动对齐）
 --   docker exec postgres sh -c "pg_dump -U postgres -d oneapi -a \
 --     -t activation_codes -t activation_code_revocations \
 --     | psql -U postgres -d lobeai -q"
 --
--- 9.3.2 users_center：只搬四列（五列死数据先导出留证，不搬）
---   docker exec postgres psql -U postgres -d oneapi -c "\copy (SELECT id, name, email, token FROM users_center ORDER BY id) TO '/tmp/users_center_d111.csv' CSV HEADER"
---   docker exec postgres psql -U postgres -d oneapi -c "\copy (SELECT * FROM users_center WHERE COALESCE(plan_price,0)<>0 OR COALESCE(days_left,0)<>0 OR COALESCE(quota_left,0)<>0 OR COALESCE(recharge,0)<>0) TO '/tmp/users_center_deadcols_d111.csv' CSV HEADER"
---   docker cp postgres:/tmp/users_center_deadcols_d111.csv /root/backup/
---   docker exec postgres psql -U postgres -d lobeai -c "\copy users_center (id, name, email, token) FROM '/tmp/users_center_d111.csv' CSV HEADER"
+-- 9.3.2 users_center：只搬四列（\copy 不落文件，psql 管道直传）
+--   docker exec postgres psql -U postgres -d oneapi -c "\copy (SELECT id, name, email, token FROM users_center ORDER BY id) TO STDOUT CSV HEADER" \
+--   | docker exec -i postgres psql -U postgres -d lobeai -c "\copy users_center (id, name, email, token) FROM STDIN CSV HEADER"
 --
--- 9.3.3 序列对齐（\copy 不会推进序列，必须手工 setval，否则下次 INSERT 撞主键）
---   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('activation_codes_id_seq', COALESCE((SELECT MAX(id) FROM activation_codes), 1));"
---   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('activation_code_revocations_id_seq', COALESCE((SELECT MAX(id) FROM activation_code_revocations), 1));"
---   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('users_center_id_seq', COALESCE((SELECT MAX(id) FROM users_center), 1));"
+-- 9.3.3 ⚠️ users_center 序列必须手工 setval（\copy 不推进序列，否则下个注册用户撞主键）
+--   docker exec postgres psql -U postgres -d lobeai -c "SELECT setval('users_center_id_seq', (SELECT MAX(id) FROM users_center));"
+--   验证：BEGIN; SELECT nextval('users_center_id_seq'); ROLLBACK;  → 应等于 max(id)+1
 
 -- ---- 9.4 校验（三项必须全部相等，否则不要起服、直接回滚）----
 -- SELECT count(*), count(used_at), COALESCE(SUM(quota),0) FROM activation_codes;      -- lobeai
