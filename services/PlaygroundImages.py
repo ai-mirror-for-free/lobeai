@@ -12,7 +12,7 @@ new-api 的 Gemini 适配器把生成的图片以
 
 改法：这里按 SSE 行缓冲，把 `data:image/...;base64,...` 切出来，调本机
 `POST /api/v1/internal/playground-image`（claude_agent）上传 R2，把正文里的
-base64 换成 `https://s3.api-chatkeeper.com/...` 的 URL。浏览器只收几百字节，
+base64 换成 `https://s3.chat-keeper.com/...` 的 URL。浏览器只收几百字节，
 图片由 CF 边缘缓存（已配 immutable）并支持并行/断点。
 
 ## 为什么改写放在 lobeai
