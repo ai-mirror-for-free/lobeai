@@ -68,7 +68,8 @@ def _redeem_api(code_id: str, email: str, quota: int) -> dict:
         rmb = round(quota / 500000.0 * rate, 2)
     except Exception:
         rmb = None
-    tip = f"（约 ¥{rmb}）" if rmb is not None else ""
+    # 固定两位小数：round(10.0, 2) 仍是 10.0，直接 f-string 会显示「¥10.0」
+    tip = f"（约 ¥{rmb:.2f}）" if rmb is not None else ""
     return {
         "status": True,
         "message": f"已充值到 API 钱包{tip}，请到 API 控制台创建密钥后使用",
