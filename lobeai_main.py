@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from services.NewAPIClient import NewAPIClient
 from tools.LoggerManager import LoggerManager
 from tools.RequestVaild import *
-from tools.VerifyAdmin import get_admin_client, _check_admin_credentials
+from tools.VerifyAdmin import get_admin_client, require_admin_only, _check_admin_credentials
 from tools.AdminTokenManager import issue_token, TOKEN_TTL, verify_token
 
 # 初始化 FastAPI 应用
@@ -366,19 +366,53 @@ async def update_text(
 ):
     """
     【管理员】更新文本并保存到 data 目录
+
+    读写逻辑收在 services/SiteText.py（D-120）：label 不传时保留文件里已有的显示名，
+    老调用方（数值配置页 / 可乐渠道映射页）行为不变。
     """
-    import json
-    import os
+    from services.SiteText import save_text
 
-    data_dir = os.path.join(os.path.dirname(__file__), "data", "text")
-    os.makedirs(data_dir, exist_ok=True)
-    file_path = os.path.join(data_dir, f"{request.key}.json")
-
-    with open(file_path, "w", encoding="utf-8") as f:
-        json.dump({"key": request.key, "content": request.content}, f, ensure_ascii=False, indent=2)
+    try:
+        result = save_text(request.key, request.content, request.label)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     loggre.info(f"文本已更新: {request.key}")
-    return {"message": "文本已更新", "key": request.key}
+    return {"message": "文本已更新", **result}
+
+
+@app.get("/api/admin/text/list")
+async def list_texts(_: None = Depends(require_admin_only)):
+    """
+    【管理员】文本配置列表（后台「配置管理 → 文本配置」表格）
+
+    只读本地 data/text 目录，不建立 new-api 会话：new-api 挂了后台也能看配置。
+    排除数值型 / 结构化配置（models.SiteText.RESERVED_KEYS），它们各自有专门页面。
+    """
+    from services.SiteText import list_texts as _list_texts
+
+    return _list_texts()
+
+
+@app.post("/api/admin/text/create")
+async def create_text(
+    request: AdminTextUpdateRequest,
+    admin_client: NewAPIClient = Depends(get_admin_client)
+):
+    """
+    【管理员】新建一个文本配置（后台「文本配置 → 新增配置」）
+
+    key 不存在时才允许；已存在走 POST /api/admin/text 编辑。
+    """
+    from services.SiteText import create_text as _create_text
+
+    try:
+        result = _create_text(request.key, request.content, request.label)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    loggre.info(f"文本配置已新增: {request.key}")
+    return {"message": "已新增", **result}
 
 
 @app.get("/api/text/{key}")

@@ -73,11 +73,16 @@ class ResetPasswordRequest(BaseModel):
 
 
 class AdminTextUpdateRequest(BaseModel):
-    """管理员更新文本请求"""
+    """管理员更新文本请求
+
+    label（显示名）可选：后台「文本配置」表里编辑时传，老的数值配置页不传 ——
+    不传时后端保留文件里已有的 label（见 services/SiteText.save_text）。
+    """
     username: Optional[str] = None
     password: Optional[str] = None
     key: str  # 文本的 key
     content: str  # 文本内容
+    label: Optional[str] = None  # 显示名（可选）
 
 
 class BatchCreateTokensRequest(BaseModel):

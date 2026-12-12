@@ -56,6 +56,23 @@ async def _extract_body_json(request: Request) -> dict:
         return {}
 
 
+async def require_admin_only(request: Request) -> None:
+    """FastAPI 依赖：**只校验管理员身份**，不建立 new-api 会话
+
+    给「纯本地数据」的只读管理接口用（如文本配置列表 D-120）：这类接口不需要 new-api
+    管理员会话，new-api 限流/宕机时后台也不该跟着一屏报错。
+    凭证口径与 get_admin_client 完全一致（Bearer token / body.token / 账密）。
+    """
+    body = await _extract_body_json(request)
+    token = _extract_bearer_token(request) or body.get("token") or ""
+    if token:
+        entry = await run_in_threadpool(verify_token, token)
+        if entry is None:
+            raise HTTPException(status_code=401, detail="token invalid or expired")
+    elif not _check_admin_credentials(body.get("username"), body.get("password")):
+        raise HTTPException(status_code=401, detail="管理员认证失败")
+
+
 async def get_admin_client(request: Request) -> AsyncIterator[NewAPIClient]:
     """FastAPI 依赖：验证管理员身份并返回共享管理员会话
 
