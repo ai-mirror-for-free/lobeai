@@ -15,11 +15,11 @@
 
 设计要点（不是风格，是踩过的坑）：
 
-1. **`RESERVED_KEYS` 不进文本表**：`profitMargin` / `imageProfitMargin` /
-   `transitMarkup` 存的是 `{"margin": 0.2}`（数值配置，有百分数换算和 05:00 定时任务
-   写 new-api GroupRatio 的联动），`colaChannelGroups` 是结构化表格。它们各自有专门页面，
-   一旦被当纯文本覆盖，定时任务会解析失败 → 定价不更新。所以列表排除它们，
-   `create_text()` 也拒绝用这些 key 新建。
+1. **`RESERVED_KEYS` 不进文本表**：`imageProfitMargin` / `transitMarkup` 存的是
+   `{"margin": 0.2}`（数值配置，有百分数换算和 05:00 定时任务写 new-api GroupRatio 的联动），
+   `colaChannelGroups` 是结构化表格，`profitMargin` 已随 D-104 下线（仅为挡住同名 key 与残留文件
+   保留在名单里）。它们各自有专门页面，一旦被当纯文本覆盖，定时任务会解析失败 → 定价不更新。
+   所以列表排除它们，`create_text()` 也拒绝用这些 key 新建。
 2. **`label` 兼容老文件**：存量文件只有 `{key, content}`，没有 `label`。读的时候回落到
    `DEFAULT_LABELS`，再回落到 key 本身；写的时候**保留已有 label**（老页面
    `POST /api/admin/text` 不带 label，不能把它清空）。
@@ -47,17 +47,19 @@ DEFAULT_LABELS = {
     "tbUrl": "淘宝链接",
     "xianyuUrl": "闲鱼链接",
 }
-
 # 已知的默认 key：即使文件还不存在（比如 xianyuUrl 从没保存过）也要在列表里露出来，
 # 否则后台看不到「还有个没配的项」
 DEFAULT_ORDER = ["fakaUrl", "tbUrl", "xianyuUrl"]
 
 # 由专门页面/定时任务管理的 key，不进「文本配置」表，也不允许从这张表新建
 RESERVED_KEYS = {
-    "profitMargin": "期望利润率（数值配置，配置管理 → 期望利润率）",
-    "imageProfitMargin": "图片渠道期望利润率（数值配置，配置管理 → 图片渠道利润率）",
-    "transitMarkup": "中转加价率（数值配置，配置管理 → 中转加价率）",
-    "colaChannelGroups": "可乐渠道映射（结构化表格，配置管理 → 可乐渠道映射）",
+    # 2026-12-12：该配置项已从后台删除（D-104 openrouter 原价 改卖官网价，无消费者）。
+    # 仍列在这里是为了：① 不让人用同名 key 建一个“文本配置”；② 藏掉 A 端可能残留的
+    # data/text/profitMargin.json（否则它会以未命名行出现在配置管理表里）。
+    "profitMargin": "已下线（D-104 openrouter 原价 改卖官网价），A 端 data/text/profitMargin.json 可删",
+    "imageProfitMargin": "图片渠道期望利润率（数值配置，api渠道管理 → 图片渠道利润率）",
+    "transitMarkup": "中转加价率（数值配置，api渠道管理 → 中转加价率）",
+    "colaChannelGroups": "可乐渠道映射（结构化表格，api渠道管理 → 可乐渠道映射）",
 }
 
 
