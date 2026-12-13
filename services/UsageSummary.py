@@ -334,7 +334,12 @@ def _cc_stats(db, excluded: list, granularity: str) -> dict:
 
 def _activation_code_recharged_buckets(db, granularity: str, rate: float | None = None,
                                        excluded: list | None = None) -> dict:
-    """激活码核销金额分桶（人民币），返回 {bucket: rmb}
+    """激活码核销金额分桶（人民币），返回 {bucket: {"total": rmb, "by_plan": {plan: rmb}}}
+
+    D-121：GROUP BY 增加 plan_level，桶内按产品（claude code / api）拆分。
+    `total` 仍按「桶内 quota 合计 → 折算 → 四舍五入整元」计算，与拆分前的单值
+    完全相同（值不变，前端旧列零影响）；`by_plan` 各产品单独折算，两者之和与
+    `total` 可能有 ±1~2 元取整差（round(a)+round(b) ≠ round(a+b)），这是预期。
 
     数据源：A 端 `lobeai` 库的 activation_codes（D-111 起从 oneapi 解耦，独立连接直查）。
     口径：used_at 非空 = 已核销，面值 quota 换算人民币；分桶按 used_at。
@@ -359,6 +364,7 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
     # （quota = 积分数量），不排除会被当额度折算污染金额。
     # D-112：api 码（plan_level='api'）也计入（api 营收已改为激活码核销口径）；
     # 赠送码（is_gift）不计入营收分桶，只在赠送总额里体现。
+    # D-121：plan_level 参与分组，桶内拆 claude code / api 两列（total 口径不变）。
     where = (
         "used_at IS NOT NULL AND plan_level IN ('claude code', 'api') "
         "AND is_gift = false"
@@ -371,8 +377,8 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
 
     try:
         rows = db.execute_query(
-            f"SELECT {bucket_expr} AS bucket, COALESCE(SUM(quota), 0) "
-            f"FROM activation_codes WHERE {where} GROUP BY 1 ORDER BY 1",
+            f"SELECT {bucket_expr} AS bucket, plan_level, COALESCE(SUM(quota), 0) "
+            f"FROM activation_codes WHERE {where} GROUP BY 1, 2 ORDER BY 1, 2",
             params or None,
         ) or []
     except Exception as e:
@@ -386,10 +392,34 @@ def _activation_code_recharged_buckets(db, granularity: str, rate: float | None 
             pass
         return {}
 
-    buckets = {str(r[0]): int(round(_quota_to_rmb(int(r[1] or 0), rate))) for r in rows}
+    # 桶内先各自累加 quota，再折算：total 用「合计 quota」折算（= 拆分前的值），
+    # by_plan 用「该产品 quota」折算。顺序反过来（先折算再求和）会让 total 与旧值
+    # 产生取整漂移，破坏与历史分桶的可比性。
+    quota_total: dict[str, int] = {}
+    quota_by_plan: dict[str, dict[str, int]] = {}
+    for bk, plan_level, quota in rows:
+        bk = str(bk)
+        plan = str(plan_level)
+        q = int(quota or 0)
+        quota_total[bk] = quota_total.get(bk, 0) + q
+        per = quota_by_plan.setdefault(bk, {})
+        per[plan] = per.get(plan, 0) + q
+
+    buckets = {
+        bk: {
+            "total": int(round(_quota_to_rmb(total, rate))),
+            "by_plan": {
+                plan: int(round(_quota_to_rmb(q, rate)))
+                for plan, q in quota_by_plan.get(bk, {}).items()
+            },
+        }
+        for bk, total in quota_total.items()
+    }
     logger.info(
         f"[usage-summary] 激活码核销分桶 granularity={granularity} "
-        f"buckets={len(buckets)} rmb={sum(buckets.values())}"
+        f"buckets={len(buckets)} rmb={sum(v['total'] for v in buckets.values())} "
+        f"cc={sum(v['by_plan'].get(CLAUDE_CODE, 0) for v in buckets.values())} "
+        f"api={sum(v['by_plan'].get(API, 0) for v in buckets.values())}"
     )
     return buckets
 
@@ -589,10 +619,15 @@ def get_usage_summary(granularity: str = "") -> dict:
     # 影响 0.95% 消耗额；B 端 logs 已清理，无法回溯真实消耗时间）。
     if granularity in ("month", "week"):
         merged = {}
-        for bk, rmb in ac_buckets.items():
+        for bk, v in ac_buckets.items():
             m = merged.setdefault(bk, {"recharged": 0, "consumed": 0.0})
+            rmb = int(v.get("total") or 0)
             m["recharged"] = rmb
             m["recharged_by_activation_code"] = rmb
+            # D-121：桶内按产品拆分（只含售卖码核销，与 recharged 同口径同汇率）
+            by_plan_ac = v.get("by_plan") or {}
+            m["recharged_cc"] = int(by_plan_ac.get(CLAUDE_CODE, 0))
+            m["recharged_api"] = int(by_plan_ac.get(API, 0))
         for bk, quota in cc["consumed_buckets"].items():
             m = merged.setdefault(bk, {"recharged": 0, "consumed": 0.0})
             m["consumed"] += _quota_to_rmb(quota, rate)
@@ -610,6 +645,9 @@ def get_usage_summary(granularity: str = "") -> dict:
                 "recharged_by_activation_code": int(
                     v.get("recharged_by_activation_code") or 0
                 ),
+                # D-121：分产品充值列（claude code / api 激活码核销额）
+                "recharged_claude_code": int(v.get("recharged_cc") or 0),
+                "recharged_api": int(v.get("recharged_api") or 0),
             }
             for bk, v in sorted(merged.items())
         ]
