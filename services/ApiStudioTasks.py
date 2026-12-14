@@ -66,6 +66,7 @@ _IMG_RE = re.compile(r"data:(image/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=]{64,})
 _TEXT_CAP = 600          # 只留一点点上游文字用于失败文案
 _ERROR_MAX = 300         # error_message 落库长度上限
 _PROMPT_MAX = 4000
+_DELETE_BATCH = 200       # 与 claude_agent internal 接口的单次上限对齐
 _MODES = ("generate", "edit")
 
 
@@ -224,6 +225,43 @@ def _offload(data_url: str, attempts: int = 2) -> Optional[dict[str, Any]]:
     return None
 
 
+def _delete_objects(keys: list[str]) -> int:
+    """删任务对应的 R2 对象（D-125：用户删历史时连图一起删，不做假删除）。
+
+    **best-effort**：S3 删除失败只记日志，不阻断删行 —— 留下孤儿对象也只是多占 1 天
+    （R2 生命周期会收拾），而卡住删行会让用户看着删不掉。
+    """
+    keys = [k for k in dict.fromkeys(keys) if k]
+    if not keys:
+        return 0
+    try:
+        token = _internal_token()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[studio] delete skipped, no internal token: {type(e).__name__}: {e}")
+        return 0
+
+    total = 0
+    for i in range(0, len(keys), _DELETE_BATCH):
+        chunk = keys[i : i + _DELETE_BATCH]
+        try:
+            r = requests.request(
+                "DELETE",
+                f"{_agent_base()}/api/v1/internal/playground-image",
+                json={"keys": chunk},
+                headers={"X-Internal-Token": token},
+                timeout=(5, 30),
+                proxies=_PROXIES,
+            )
+            if r.status_code == 200:
+                total += int((r.json() or {}).get("deleted") or 0)
+            else:
+                logger.warning(f"[studio] delete rejected status={r.status_code} body={r.text[:160]!r}")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[studio] delete request fail: {type(e).__name__}: {e}")
+    logger.info(f"[studio] delete objects requested={len(keys)} deleted={total}")
+    return total
+
+
 def _scrub(text: str) -> str:
     """落库/回前端前的兜底：截掉任何 base64 图片段，再截长度。"""
     if not text:
@@ -317,7 +355,7 @@ def _mark(task_id: str, **fields: Any) -> None:
     params = list(fields.values()) + [task_id]
     try:
         with _conn() as conn, conn.cursor() as cur:
-            cur.execute(f"UPDATE api_image_tasks SET {cols} WHERE id = %s", params)
+            cur.execute(f"UPDATE api_image_tasks SET {cols} WHERE id::text = %s", params)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[studio] update fail id={task_id}: {type(e).__name__}: {e}")
 
@@ -565,8 +603,57 @@ def register_studio_routes(app: "FastAPI") -> None:
         if not _db_ready():
             raise HTTPException(status_code=503, detail={"code": "table_missing", "message": "任务表未建，请联系管理员"})
         with _conn() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT * FROM api_image_tasks WHERE id = %s AND email = %s", (task_id, email))
+            cur.execute("SELECT * FROM api_image_tasks WHERE id::text = %s AND email = %s", (task_id, email))
             row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail={"code": "task_not_found", "message": "任务不存在"})
         return _row_out(row)
+
+    @app.delete("/api/v2/studio/tasks/{task_id}")
+    def delete_task(task_id: str, email: str = Depends(current_email)):
+        """删一条历史（连 R2 图一起删）。正在跑的那张不允许删，避免出现「图还在传、行没了」的孤儿。"""
+        if not _db_ready():
+            raise HTTPException(status_code=503, detail={"code": "table_missing", "message": "任务表未建，请联系管理员"})
+        with _conn() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT object_keys, status FROM api_image_tasks WHERE id::text = %s AND email = %s",
+                (task_id, email),
+            )
+            row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail={"code": "task_not_found", "message": "记录不存在"})
+        if row["status"] in ("pending", "running"):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "task_running", "message": "这张还在生成，等它结束再删"},
+            )
+        _delete_objects(list(row.get("object_keys") or []))
+        with _conn() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM api_image_tasks WHERE id::text = %s AND email = %s", (task_id, email))
+        logger.info(f"[studio] task deleted id={task_id} email={email}")
+        return {"deleted": 1}
+
+    @app.delete("/api/v2/studio/tasks")
+    def clear_tasks(email: str = Depends(current_email)):
+        """清空自己的历史（连 R2 图一起删）；正在生成的不动。"""
+        if not _db_ready():
+            raise HTTPException(status_code=503, detail={"code": "table_missing", "message": "任务表未建，请联系管理员"})
+        with _conn() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                """SELECT object_keys FROM api_image_tasks
+                    WHERE email = %s AND status NOT IN ('pending','running')""",
+                (email,),
+            )
+            rows = cur.fetchall()
+        keys: list[str] = []
+        for r in rows:
+            keys.extend(list(r.get("object_keys") or []))
+        _delete_objects(keys)
+        with _conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM api_image_tasks WHERE email = %s AND status NOT IN ('pending','running')",
+                (email,),
+            )
+            n = cur.rowcount
+        logger.info(f"[studio] tasks cleared email={email} rows={n} objects={len(keys)}")
+        return {"deleted": n}
