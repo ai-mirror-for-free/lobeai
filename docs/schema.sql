@@ -293,3 +293,43 @@ ALTER SEQUENCE users_center_id_seq OWNED BY users_center.id;
 --   分组键加 is_gift（售卖/赠送分行），summary 加 gift_total / gift_used /
 --   gift_available / gift_used_rmb
 -- 复查：test/gift-codes-d112/verify.py（25 项断言，含口径自洽与分桶排除）
+
+-- -----------------------------------------------------------------------------
+-- 13) 【D-125】图片工作站任务表 api_image_tasks（lobeai 库，2026-12-14）
+--     库：activation_db.db_name（线上 `lobeai`）—— 与 activation_codes 同库，
+--         因为这是我们的业务数据，不属于 new-api。
+--
+--     一行 = 一次「点生成」的行为（一次请求可能回多张图，所以结果是数组）。
+--     **不存** base64 / 参考图 / 明文 key / 上游响应体；图片本体在 R2
+--     （`playground-images/<日期>/<uuid>.<ext>`，生命周期 1 天，D-119）。
+--
+--     状态机：pending → running → succeeded | failed
+--     清理：lobeai 启动时 ① 把残留 pending/running 标 failed/interrupted
+--          ② DELETE created_at < now() - 7 days（keep_days 可配）
+--     读取方：api-console `/studio`（GET /api/v2/studio/tasks，只返回自己的行）
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS api_image_tasks (
+    id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    email         text        NOT NULL,
+    key_id        bigint      NOT NULL,
+    model         text        NOT NULL,
+    prompt        text        NOT NULL,
+    ratio         text        NOT NULL DEFAULT '1:1',
+    size          text        NOT NULL DEFAULT '1K',
+    mode          text        NOT NULL DEFAULT 'generate',   -- generate | edit
+    status        text        NOT NULL DEFAULT 'pending',    -- pending | running | succeeded | failed
+    image_urls    jsonb       NOT NULL DEFAULT '[]'::jsonb,  -- R2 公开 URL（1 天后 404）
+    object_keys   jsonb       NOT NULL DEFAULT '[]'::jsonb,  -- R2 对象 key（清理/换域名重签用）
+    error_code    text,
+    error_message text,
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    started_at    timestamptz,
+    finished_at   timestamptz,
+    CONSTRAINT api_image_tasks_status_chk
+        CHECK (status IN ('pending', 'running', 'succeeded', 'failed'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_image_tasks_email_created
+    ON api_image_tasks (email, created_at DESC);
+
+COMMENT ON TABLE api_image_tasks IS '图片工作站任务（D-125）；图在 R2 保留 1 天，行保留 7 天';

@@ -535,9 +535,12 @@ async def experience_models(request: ExperienceModelsRequest):
 # 用户侧的 API key 自助管理 / 钱包 / 模型广场数据；实现在 services/ApiConsoleRoutes.py
 from services.ApiConsoleRoutes import register_api_console_routes
 from services.ApiPlayground import register_playground_routes
+from services.ApiStudioTasks import register_studio_routes
 
 register_api_console_routes(app)
 register_playground_routes(app)
+# 图片工作站任务化（D-125）：服务端跑图，关页也能召回
+register_studio_routes(app)
 
 
 @app.post("/api/experience")
