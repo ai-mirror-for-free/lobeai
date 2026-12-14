@@ -366,8 +366,17 @@ def _run_task(task_id: str, email: str, key_id: int, model: str, prompt: str,
                     frame = json.loads(raw)
                 except ValueError:
                     continue
-                delta = (frame.get("choices") or [{}])[0].get("delta") or {}
-                text = str(delta.get("content") or "")
+                # new-api 中途失败会推 `data: {"error": {...}}`：这种帧没有 choices，
+                # 以前被当成空帧丢掉，用户只看到「上游没有返回图片」而真实原因（
+                # 额度/渠道/内容拦截）全丢了。2026-12-14 线上 nano-banana-3 就是这么瞎的。
+                err = frame.get("error") if isinstance(frame, dict) else None
+                if err:
+                    detail = err.get("message") if isinstance(err, dict) else err
+                    err_code, err_msg = "upstream_error", _scrub(f"上游返回错误：{detail}")
+                    logger.warning(f"[studio] stream error id={task_id}: {_scrub(str(detail))[:200]}")
+                    break
+                choice = (frame.get("choices") or [{}])[0] or {}
+                text = str((choice.get("delta") or {}).get("content") or choice.get("message", {}).get("content") or "")
                 if not text:
                     continue
                 for m in _IMG_RE.finditer(text):
