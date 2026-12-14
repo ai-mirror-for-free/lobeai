@@ -80,8 +80,11 @@ def _cfg_int(key: str, default: int) -> int:
 
 
 def _max_running_per_user() -> int:
-    """单用户同时在跑的任务上限（超出直接 429，不排队：排队会掩盖上游慢）。"""
-    return max(1, _cfg_int("max_running_per_user", 2))
+    """单用户同时在跑的任务上限，默认 **1**（一人一条线程，避免单人把池子占满）。
+
+    超出直接 429、不排队：排队会掩盖上游慢，也会让用户以为「点了没反应」。
+    """
+    return max(1, _cfg_int("max_running_per_user", 1))
 
 
 def _max_workers() -> int:
@@ -491,12 +494,15 @@ def register_studio_routes(app: "FastAPI") -> None:
         _wrap(reveal_key, email, payload.key_id)
 
         if not _acquire(email):
+            limit = _max_running_per_user()
+            message = (
+                "同一时间只能生成 1 张，等这张完成再试"
+                if limit == 1
+                else f"你已有 {limit} 张图在生成，等一会儿再试"
+            )
             raise HTTPException(
                 status_code=429,
-                detail={
-                    "code": "too_many_running",
-                    "message": f"你已有 {_max_running_per_user()} 张图在生成，等一会儿再试",
-                },
+                detail={"code": "too_many_running", "message": message},
             )
 
         try:
