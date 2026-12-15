@@ -3,9 +3,8 @@ New API Client
 封装了登录、令牌创建、查询、删除等功能
 项目地址: https://github.com/QuantumNous/new-api
 """
-import os
 import requests
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 from dotenv import load_dotenv
 from tools.password_encryption import get_decrypted_password
@@ -123,15 +122,6 @@ class NewAPIClient:
         except Exception:
             return False
 
-    def logout(self) -> None:
-        """登出并清除 Session
-
-        新版 new-api（v1.0.0-rc.22+）登出路由为 POST /api/user/auth/logout，
-        旧版 GET /api/user/logout 已移除；login 已把 access_token 写入
-        Authorization 头，此请求会随之 revoke 当前 session。
-        """
-        self.session.post(f"{self.base_url}/api/user/auth/logout")
-        self.session.cookies.clear()
 
     def revoke_other_sessions(self) -> None:
         """撤销当前用户除本次登录外的其他会话
@@ -323,57 +313,3 @@ class NewAPIClient:
 
         return data.get("data", {}).get("items", [])
 
-    def get_token(self, token_id: int) -> dict:
-        """
-        查询单个令牌详情
-
-        Args:
-            token_id: 令牌 ID
-
-        Returns:
-            令牌详情 dict
-        """
-        resp = self.session.get(f"{self.base_url}/api/token/{token_id}")
-        resp.raise_for_status()
-        data = resp.json()
-
-        if not data.get("success"):
-            raise RuntimeError(f"查询令牌失败: {data.get('message', '未知错误')}")
-
-        return data.get("data", {})
-
-    def delete_token(self, token_id: int) -> None:
-        """
-        删除令牌
-
-        Args:
-            token_id: 要删除的令牌 ID
-
-        Raises:
-            RuntimeError: 删除失败时抛出
-        """
-        resp = self.session.delete(f"{self.base_url}/api/token/{token_id}")
-        resp.raise_for_status()
-        data = resp.json()
-
-        if not data.get("success"):
-            raise RuntimeError(f"删除令牌失败: {data.get('message', '未知错误')}")
-
-    def update_token_status(self, token_id: int, enabled: bool) -> None:
-        """
-        启用 / 禁用令牌
-
-        Args:
-            token_id: 令牌 ID
-            enabled:  True 启用，False 禁用
-        """
-        status = 1 if enabled else 2
-        resp = self.session.put(
-            f"{self.base_url}/api/token",
-            json={"id": token_id, "status": status},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-
-        if not data.get("success"):
-            raise RuntimeError(f"更新令牌状态失败: {data.get('message', '未知错误')}")

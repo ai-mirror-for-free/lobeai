@@ -10,8 +10,6 @@ claude code 的 price 是人民币，生成时通过汇率转换为 quota 单位
 
 图片站（plan_level="image"）已于 2026-12 下线，不再支持生成该类激活码（D-090）。
 """
-import json
-import os
 from tools.LoggerManager import LoggerManager
 from tools.GetNewestRate import get_usd_cny_rate
 from tools.ActivationCodeManager import (
@@ -36,9 +34,7 @@ def _rmb_to_quota(price_rmb: float) -> int:
     quota 向上取整 (int(...) + 1)，保证用户实际额度不低于付款价值:
         remain_quota = int(price / rate * 500000) + 1
     """
-    rate, local = get_usd_cny_rate()
-    if not local:
-        logger.warning("[claude_code] 汇率获取失败，使用缓存/默认汇率")
+    rate, _ = get_usd_cny_rate()
     return int(price_rmb / rate * 500000) + 1
 
 

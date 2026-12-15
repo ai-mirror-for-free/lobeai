@@ -5,7 +5,6 @@
 """
 import json
 import base64
-import os
 import re
 import requests
 from tools.ConfigManager import get_env

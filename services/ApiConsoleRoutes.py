@@ -33,7 +33,9 @@ from services.NApiCredentials import CredentialError, ensure_credential
 from tools.ConfigManager import get_config
 from tools.LoggerManager import LoggerManager
 
-if False:  # 仅类型提示用，避免循环导入
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # 仅类型提示用，避免循环导入
     from fastapi import FastAPI
 
 logger = LoggerManager(log_file="api_console.log")
@@ -114,10 +116,6 @@ class KeyCreateRequest(BaseModel):
     model_limits: str = ""
     allow_ips: str = ""
     cross_group_retry: bool = False
-
-
-class KeyUpdateRequest(KeyCreateRequest):
-    id: int
 
 
 class KeyStatusRequest(BaseModel):

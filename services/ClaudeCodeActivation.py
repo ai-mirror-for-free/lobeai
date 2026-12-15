@@ -1,8 +1,7 @@
 """
 claude_code 激活码兑换核心模块（2026-07-23/24 委派给 server_b）
 
-本模块对外暴露两个函数（保持原有签名 + 返回结构不变）：
-- redeem_claude_activation_code(code, email, password) —— 独立完整入口（自己验证激活码）
+本模块对外暴露一个函数（保持原有签名 + 返回结构不变）：
 - redeem_claude_token_after_validation(code_id, code, email, password, quota)
   —— 仅执行「调 server_b → 拿到 token 字段」，调用方负责 random_code 验证
   用于在 RandomActivationCode 的统一入口里按 plan_level 路由时复用。
@@ -215,51 +214,3 @@ def redeem_claude_token_after_validation(
         )
 
     return result
-
-
-def redeem_claude_activation_code(code: str, email: str, password: str) -> dict:
-    """兑换 claude_code 激活码（独立完整入口）
-
-    流程:
-    1. random_code 验证激活码（含签名、DB 匹配、未使用校验）
-    2. 校验 plan_level == CLAUDE_PLAN_LEVEL、quota > 0
-    3. 调用 redeem_claude_token_after_validation 执行 token 操作（委派 server_b）
-    """
-    from tools.ActivationCodeManager import ActivationCodeManager
-
-    manager = ActivationCodeManager()
-
-    # 1) 验证激活码 (不标记已使用)
-    success, message, plan_info = manager.random_code(code, used_by=email)
-    if not success:
-        logger.warning(f"[claude_code] 激活码验证失败: {message}, email={email}")
-        return {"status": False, "message": message}
-
-    plan_level = plan_info["plan_level"]
-    code_id = plan_info["code_id"]
-    quota = int(plan_info.get("quota", 0) or 0)
-
-    # 2) plan_level 必须为 claude code
-    if plan_level != CLAUDE_PLAN_LEVEL:
-        logger.error(
-            f"[claude_code] 激活码类型错误: plan_level={plan_level}, "
-            f"expected={CLAUDE_PLAN_LEVEL}, email={email}"
-        )
-        return {
-            "status": False,
-            "message": f"该激活码非 claude code 类型 (plan_level={plan_level})",
-        }
-
-    # 3) quota 必须 > 0
-    if quota <= 0:
-        logger.error(f"[claude_code] 激活码 quota 无效: {quota}, email={email}")
-        return {"status": False, "message": "激活码额度无效"}
-
-    # 4) token 操作（成功后才 mark_as_used；mark_as_used 由 RandomActivationCode 外层调）
-    return redeem_claude_token_after_validation(
-        code_id=code_id,
-        code=code,
-        email=email,
-        password=password,
-        quota=quota,
-    )

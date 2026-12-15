@@ -33,15 +33,13 @@ lobeai 是单进程 FastAPI，生图一天几十次，`ThreadPoolExecutor(4)` �
 """
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import Any, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Iterator, Optional
 
 import psycopg2
 import psycopg2.extras
@@ -55,7 +53,7 @@ from tools.ConfigManager import get_config
 from tools.LoggerManager import LoggerManager
 from tools.password_encryption import get_decrypted_password
 
-if False:  # 仅类型提示用，避免循环导入
+if TYPE_CHECKING:  # 仅类型提示用，避免循环导入
     from fastapi import FastAPI
 
 logger = LoggerManager(log_file="api_console.log")

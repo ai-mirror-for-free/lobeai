@@ -14,7 +14,6 @@
 import hmac
 import hashlib
 import base64
-import json
 import time
 import secrets
 from typing import List, Optional
@@ -290,13 +289,6 @@ class ActivationCodeManager:
         self.db.connect()
         sql = f"UPDATE {self.TABLE_NAME} SET used_at = NOW(), used_by = %s WHERE code_id = %s"
         self.db.execute_command(sql, (used_by, code_id))
-        self.db.disconnect()
-
-    def delete_by_code_id(self, code_id: str):
-        """删除激活码（兑换后删除）"""
-        self.db.connect()
-        sql = f"DELETE FROM {self.TABLE_NAME} WHERE code_id = %s"
-        self.db.execute_command(sql, (code_id,))
         self.db.disconnect()
 
     def get_stats_by_plan(self) -> list[dict]:

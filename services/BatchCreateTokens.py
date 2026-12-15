@@ -57,9 +57,7 @@ def batch_create_tokens(
     # ---------------------------------------------------------------
     # Step 2: 获取汇率并计算额度
     # ---------------------------------------------------------------
-    rate, local = get_usd_cny_rate()
-    if not local:
-        logger.warning("汇率获取失败，使用缓存汇率")
+    rate, _ = get_usd_cny_rate()
 
     # price 为人民币总价，price / rate 将人民币转为美元，再乘系数得到额度
     remain_quota = int(price / rate * 500000)

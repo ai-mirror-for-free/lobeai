@@ -1,6 +1,5 @@
 import os
 import json
-import logging
 import requests
 from tools.DbScript import NewApiDatabaseManager
 from tools.LoggerManager import LoggerManager

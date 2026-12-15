@@ -121,8 +121,6 @@ def get_stats(email: str, days: int = DEFAULT_DAYS) -> dict:
     except Exception as e:  # noqa: BLE001
         logger.warning(f"[api-stats] op=log.stat email={email} ok=0 err={e}")
 
-    # 近 24h 的「请求次数」：quota_data 只有按天粒度，取今天的次数近似
-    out["last24h"]["count"] = int(out["count"][-1]) if out["count"] else 0
     return out
 
 

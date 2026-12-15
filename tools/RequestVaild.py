@@ -46,13 +46,6 @@ class GenerateActivationCodesRequest(BaseModel):
     is_gift: bool = False
 
 
-class AdminAuthRequest(BaseModel):
-    """管理员认证请求（通用）"""
-    username: Optional[str] = None   # 管理员用户名（方式二账密兼容）
-    password: Optional[str] = None   # 管理员密码（方式二账密兼容）
-    token: Optional[str] = None      # lobeai 登录接口签发的 token（方式一）
-
-
 class AdminLoginRequest(BaseModel):
     """管理员登录请求（换取 token）"""
     username: str  # 管理员用户名

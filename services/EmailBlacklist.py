@@ -169,11 +169,6 @@ def check_email(email: str) -> str:
         return "unavailable"
 
 
-def is_banned(email: str) -> bool:
-    """闸门用布尔便捷入口（结构类/连不上都 fail-open 返回 False）。"""
-    return check_email(email) == "banned"
-
-
 def health() -> str:
     """健康检查：``ok`` / ``table_missing`` / ``conn_error``（供 /api/health 暴露）。"""
     now = time.time()

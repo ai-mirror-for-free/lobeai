@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import requests
 
-from services.NApiCredentials import CredentialError, get_credential, mark_revoked, touch
+from services.NApiCredentials import get_credential, mark_revoked, touch
 from tools.ConfigManager import get_config
 from tools.LoggerManager import LoggerManager
 
@@ -142,10 +142,6 @@ def reveal_key(email: str, token_id: int) -> dict:
     return _call(email, "POST", f"/api/token/{int(token_id)}/key")
 
 
-def auto_groups(email: str) -> dict:
-    return _call(email, "GET", "/api/token/auto-groups")
-
-
 # ------------------------------------------------------------------ 账户 / 用量
 
 
@@ -261,7 +257,6 @@ __all__ = [
     "CredentialMissing",
     "CredentialRevoked",
     "UpstreamError",
-    "auto_groups",
     "create_key",
     "delete_key",
     "list_groups",

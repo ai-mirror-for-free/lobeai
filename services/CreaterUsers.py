@@ -13,8 +13,6 @@ users_center 与激活码一样已经迁到独立 `lobeai` 库（D-111），
 不再与 new-api 的 oneapi 同库，所以这里必须用两条连接。
 """
 
-import json
-from datetime import datetime
 from tools.LoggerManager import LoggerManager
 from tools.DbScript import NewApiDatabaseManager, ActivationDatabaseManager
 from services.NewAPIClient import NewAPIClient

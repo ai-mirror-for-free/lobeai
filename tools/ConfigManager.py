@@ -97,7 +97,3 @@ def get_env(key: str, default=None):
     return default
 
 
-def clear_cache():
-    """清除 yaml 缓存（测试用；正常进程生命周期内配置不变）"""
-    global _cache
-    _cache = None

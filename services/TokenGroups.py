@@ -106,8 +106,3 @@ def list_sale_groups() -> list[dict]:
         "[token-groups] 销售分组: " + ", ".join(f"{g['key']}({g['slug']})" for g in groups)
     )
     return groups
-
-
-def is_sale_group(group: str) -> bool:
-    """分组是否在可售卖列表内。"""
-    return any(g["key"] == group for g in list_sale_groups())
