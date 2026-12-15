@@ -8,8 +8,9 @@
    - signature = HMAC-SHA256(payload, SECRET_KEY)
 2. 数据库中 code 字段以 Fernet 加密存储 (防数据库泄露)
 3. HMAC 签名防止伪造激活码
-4. 兑换后立即删除 (one-time use)
-5. 时间戳防止重放攻击 (7天有效期)
+4. 兑换后标记 used_at/used_by（一次性：不删行，营收统计与撤销链路要用这些行）
+5. 无有效期限制（2026-12 明确口径，D-143）——payload 里的 timestamp 只记录生成时间，
+   不参与任何校验；早先文档写的「7 天有效期」是老设计方案，从未实现，也不再做
 """
 import hmac
 import hashlib
@@ -140,10 +141,9 @@ def parse_activation_code(code: str) -> Optional[dict]:
 
 def validate_activation_code_integrity(code: str) -> tuple[bool, str]:
     """
-    验证激活码的完整性和新鲜度（不查数据库）
+    验证激活码的格式与签名完整性（不查数据库）
 
-    1. 格式/签名验证
-    2. 有效期验证
+    只做格式/签名校验；**不做有效期校验**（激活码不过期，见文件头第 5 条，D-143）
 
     Returns:
         (is_valid, reason)

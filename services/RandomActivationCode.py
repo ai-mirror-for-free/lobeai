@@ -88,8 +88,8 @@ def random_activation_code(
 
     流程:
     1. random_code 验证激活码 + 查库确认未使用 (不标记已用)
-    2. 仅允许 plan_level == "claude code"，其他类型直接拒绝
-    3. Claude Code 路径成功后标记激活码为已使用
+    2. 只认 plan_level == "claude code" 或 "api"，其他类型（含已下线的 image）直接拒绝
+    3. 兑换成功后标记激活码为已使用（used_at/used_by，不删行）
     4. 邀请返利：已下线（D-098），兑换不再触发任何返利
 
     Args:

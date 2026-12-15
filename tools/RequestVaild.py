@@ -103,16 +103,6 @@ class UsageSummaryRequest(BaseModel):
     granularity: str = ""  # 分桶粒度: ""(只累计) | "month" | "week"
 
 
-class ExperienceRequest(BaseModel):
-    """体验接口请求"""
-    key: str    # 用户 API key (sk-xxx)
-    model: str  # 模型名称
-    text: str   # 用户输入的文本
-
-
-class ExperienceModelsRequest(BaseModel):
-    """体验中心模型列表请求（按 key 收敛）"""
-    token: str  # 用户 API key (sk-xxx)
 class ActivationCodeLookupRequest(BaseModel):
     """激活码反查使用邮箱请求（仅管理员）
 

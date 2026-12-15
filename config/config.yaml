@@ -57,3 +57,23 @@ gotify:
 # 只调 GET /api/v1/auth/me，不碰聊天链路
 claude_agent:
   url: "http://127.0.0.1:25145"
+
+# --- api-console 后端参数（代码里都有默认值，这里显式化；2026-12 D-140）---
+api_console:
+  # 游乐场里「能看到上游原始响应体」的邮箱白名单（管理员排障）
+  debug_emails: ["yf13755921935@gmail.com"]
+  # 生图结果服务端转存 R2（D-119）
+  image_offload:
+    enabled: true
+    agent_url: "http://127.0.0.1:25145"
+  # 图片工作站任务（D-125）：并发 / 线程池 / 超时 / 记录保留天数
+  studio:
+    max_running_per_user: 1
+    max_workers: 4
+    task_timeout_seconds: 600
+    keep_days: 7
+
+# --- 黑名单闸门（D-075）---
+# audit.* 表所在的库（默认 claude_agent 库）
+blacklist:
+  db_name: "claude_agent"

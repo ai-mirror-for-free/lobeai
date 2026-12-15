@@ -596,17 +596,6 @@ def register_studio_routes(app: "FastAPI") -> None:
             rows = cur.fetchall()
         return {"items": [_row_out(r) for r in rows]}
 
-    @app.get("/api/v2/studio/tasks/{task_id}")
-    def get_task(task_id: str, email: str = Depends(current_email)):
-        if not _db_ready():
-            raise HTTPException(status_code=503, detail={"code": "table_missing", "message": "任务表未建，请联系管理员"})
-        with _conn() as conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT * FROM api_image_tasks WHERE id::text = %s AND email = %s", (task_id, email))
-            row = cur.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail={"code": "task_not_found", "message": "任务不存在"})
-        return _row_out(row)
-
     @app.delete("/api/v2/studio/tasks/{task_id}")
     def delete_task(task_id: str, email: str = Depends(current_email)):
         """删一条历史（连 R2 图一起删）。正在跑的那张不允许删，避免出现「图还在传、行没了」的孤儿。"""

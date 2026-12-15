@@ -56,7 +56,7 @@ def _cf_access_headers() -> dict:
     2026-08-27 起 A↔B 三子域（mirror/sse/files）启用 Enforce Access JWT，
     lobeai 调 server_b 必须带此头，否则被 cloudflared 拦截为 403。
     逻辑对齐 claude_agent/sdk/orchestrator_client.py:_cf_access_headers：
-    Client ID 明文、Secret 走 ENCRYPTION_KEY 加密（.env）。
+    Client ID 明文、Secret 密文放 .env（解密密钥见 security.encryption_key_file，D-052）。
     """
     headers = {}
     try:

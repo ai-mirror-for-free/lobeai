@@ -25,17 +25,11 @@ granularity:
   - month   额外返回按自然月分桶（YYYY-MM）
   - week    额外返回按自然周分桶（YYYY-MM-DD）
 
-api 套餐口径（2026-11-25 起，见 decisions.md D-035；2026-12-06 D-074 修正）：
-  - **只展示，不计入合计**：api 行仍出现在 by_plan（数据源 A 端 oneapi.tokens
-    的销售分组，Σ(remain+used) / Σ used），但 summary 与 by_week/by_month 分桶
-    **不含 api**。
-  - **只算「已售出」的 key**（D-074）：WHERE 增加 `used_quota > 0`。
-    批量建出来还没卖掉的库存 key（`used_quota = 0`）不计入充值 —— 实测 2026-12-06
-    线上 32 个 key 中 29 个是预售库存，占 api 面值 88%（¥6,424 / ¥7,260），
-    不剔除的话 api 行等于把「仓库里的货」当收入。库存明细见
-    `services/ApiKeyPresaleStats.py`（后台「激活码统计 → api 统计」tab）。
-    已知偏差：卖出去但客户一次没用过的 key 无法与库存区分，会被少算。
-  - 已删除（`deleted_at IS NOT NULL`）的 key 不算：删 key = 作废，不进收入口径。
+api 套餐口径（2026-12-13 D-112 起：api 营收改按激活码核销口径，计入 summary 合计）：
+  - api 与 claude code 口径对齐，都按激活码核销额算充值（见 `_activation_code_total`），
+    与 claude code 相加即 summary 的 tokens 口径合计；消耗也不再分产品形态。
+  - 赠送码单独一行、不计入 summary 合计（D-112）。
+  - 历史上「按 A 端 oneapi.tokens 销售分组统计 api」的老口径已随 D-112 废止。
   - 分组口径（2026-12，见 D-064）：从写死的 `group='api'` 改成「销售分组集合」
     （`UserUsableGroups` 除 `default`，当前 `openrouter 原价` + `中转低价`）。
     new-api 侧把 `api` 分组拆成两个真分组后，单串硬编码会让统计直接归零。

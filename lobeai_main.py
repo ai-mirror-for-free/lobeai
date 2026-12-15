@@ -419,18 +419,16 @@ async def create_text(
 async def get_text(key: str):
     """
     获取文本内容（无需认证）
+
+    统一走 services.SiteText.get_text()（返回 {key, label, content, updated_at}）：
+    - key 必须过 KEY_PATTERN 校验（旧实现直接拼路径，存在路径穿越风险）
+    - 文件不存在时 content 为空串（不再返回 {"message": "文本不存在"}，前端按空值回落兜底）
     """
-    import json
-    import os
+    from services.SiteText import get_text as _get_text, is_valid_key
 
-    file_path = os.path.join(os.path.dirname(__file__), "data", "text", f"{key}.json")
-    if not os.path.exists(file_path):
-        return {"message": "文本不存在", "key": key}
-
-    with open(file_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    return data
+    if not is_valid_key(key):
+        raise HTTPException(status_code=400, detail="非法的配置 key")
+    return _get_text(key)
 
 
 
@@ -503,6 +501,9 @@ async def update_user_quota(request: UpdateUserQuotaRequest):
 
 
 # ==================== 额度查询 ====================
+# 已废弃（2026-12，D-144）：门户旧「体验中心」页下线后无调用方（线上 access log 最后
+# 一次调用 2026-12-11，来自缓存里的旧页面）。保留观察一个周期，确认零流量后再删路由与
+# services/QuotaQuery.py；新页面不要再调用它。
 
 
 @app.post("/api/quota")
@@ -515,22 +516,6 @@ async def query_quota(request: QuotaQueryRequest):
     return do_query(token_key=request.token)
 
 
-# ==================== 体验接口 ====================
-
-
-@app.post("/api/experience/models")
-async def experience_models(request: ExperienceModelsRequest):
-    """
-    体验中心：按用户 key 收敛可用模型列表
-
-    转发 new-api `GET /v1/models`（TokenAuth）：返回的就是该 token 的
-    分组 + model_limits 过滤后的模型，不维护任何本地清单。
-    """
-    from services.TokenModels import list_models_for_token
-
-    return list_models_for_token(request.token)
-
-
 # ==================== api-console（D-097）====================
 # 用户侧的 API key 自助管理 / 钱包 / 模型广场数据；实现在 services/ApiConsoleRoutes.py
 from services.ApiConsoleRoutes import register_api_console_routes
@@ -541,19 +526,6 @@ register_api_console_routes(app)
 register_playground_routes(app)
 # 图片工作站任务化（D-125）：服务端跑图，关页也能召回
 register_studio_routes(app)
-
-
-@app.post("/api/experience")
-async def experience(request: ExperienceRequest):
-    """
-    体验接口
-    输入用户 key、模型、文本，返回对话结果
-    - 文本模型：返回对话内容
-    - 图片模型：返回 base64 编码的图片
-    """
-    from services.ExperienceAPI import call_experience
-    return call_experience(key=request.key, model=request.model, text=request.text)
-
 
 # ==================== 健康检查 ====================
 
