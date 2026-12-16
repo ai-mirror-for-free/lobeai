@@ -40,6 +40,13 @@ if TYPE_CHECKING:  # 仅类型提示用，避免循环导入
 
 logger = LoggerManager(log_file="api_console.log")
 
+
+def _get(url: str, *, headers: dict | None = None, timeout: float = 8):
+    """不走环境代理。requests 的 proxies={None} 过不了类型检查。"""
+    session = requests.Session()
+    session.trust_env = False
+    return session.get(url, headers=headers, timeout=timeout)
+
 # claude_agent 是用户身份真源（它签发门户 JWT）
 CLAUDE_AGENT_URL = str(get_config("claude_agent.url", "http://127.0.0.1:25145")).rstrip("/")
 
@@ -64,11 +71,10 @@ def _email_from_token(token: str) -> str:
     if hit and hit[1] > now:
         return hit[0]
     try:
-        r = requests.get(
+        r = _get(
             f"{CLAUDE_AGENT_URL}/api/v1/auth/me",
             headers={"Authorization": f"Bearer {token}"},
             timeout=8,
-            proxies={"http": None, "https": None},
         )
     except requests.RequestException as e:
         raise HTTPException(status_code=502, detail={"code": "upstream_unreachable", "message": str(e)[:120]})
@@ -138,8 +144,8 @@ def register_api_console_routes(app: "FastAPI") -> None:
     def authorize(payload: AuthorizeRequest, email: str = Depends(current_email)):
         """开通 API 接入（签发 `nap_` 令牌）。
 
-        调用时机：api-console 登录成功后、或 key 页发现 `credential_ok=false` 时，
-        前端带着用户刚输入的密码调一次。**密码不落库**（只用于向 new-api 换令牌）。
+        调用时机：主站 / Claude 网页登录成功后，由 claude_agent 带着本次密码调一次
+        （D-149）。API 站不再收密码。**密码不落库**（只用于向 new-api 换令牌）。
         """
         return _authorize(email, payload.password)
 
@@ -184,8 +190,15 @@ def register_api_console_routes(app: "FastAPI") -> None:
 
     @app.get("/api/v2/groups")
     def groups(email: str = Depends(current_email)):
-        """可选分组（已过滤 `default`）。用户建 key 时从这里取选项。"""
-        return {"success": True, "data": _visible_groups(email)}
+        """可选分组（已过滤 `default`）。用户建 key 时从这里取选项。
+
+        没有接入凭据时返回 409 `credential_missing`，不能伪装成空列表
+        （否则前端分组下拉是空的，用户以为没有分组）。
+        """
+        raw = _wrap(ApiKeyProxy.list_groups, email).get("data") or {}
+        if not isinstance(raw, dict):
+            raw = {}
+        return {"success": True, "data": {k: v for k, v in raw.items() if k not in HIDDEN_GROUPS}}
 
     @app.get("/api/v2/keys")
     def list_keys(page: int = Query(1, ge=1), size: int = Query(50, ge=1, le=200), email: str = Depends(current_email)):
@@ -272,7 +285,7 @@ def register_api_console_routes(app: "FastAPI") -> None:
         """
         base = str(get_config("newapi.url", "http://127.0.0.1:25142")).rstrip("/")
         try:
-            r = requests.get(f"{base}/api/pricing", timeout=10, proxies={"http": None, "https": None})
+            r = _get(f"{base}/api/pricing", timeout=10)
             return r.json()
         except Exception as e:
             raise HTTPException(status_code=502, detail={"code": "upstream_unreachable", "message": str(e)[:160]})
