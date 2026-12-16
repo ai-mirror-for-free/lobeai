@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS activation_codes (
     used_at        TIMESTAMP,
     used_by        VARCHAR(200),
     quota          INTEGER      DEFAULT 0,
+    is_gift        BOOLEAN      NOT NULL DEFAULT false,  -- 赠送码（D-112，见第 10 节）
     CONSTRAINT activation_codes_pkey PRIMARY KEY (id),
     CONSTRAINT activation_codes_code_id_key UNIQUE (code_id),
     CONSTRAINT activation_codes_encrypted_code_key UNIQUE (encrypted_code)
