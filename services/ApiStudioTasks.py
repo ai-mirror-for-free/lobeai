@@ -11,7 +11,7 @@ abort fetch**，lobeai 的 `StreamingResponse` 随之取消，上游图片既没
 本进程的线程池里，与浏览器连接彻底解耦：
 
     POST /api/v2/studio/tasks ──→ 插行(pending) ──→ 线程池
-                                        │              └─ 调 new-api chat 流
+                                        │              └─ 调 new-api Chat 或 Images
                                         │                   └─ base64 → claude_agent → R2
     前端每 2s 轮询 GET /tasks ──────────┘                   └─ 写回 image_urls / status
 
@@ -33,6 +33,8 @@ lobeai 是单进程 FastAPI，生图一天几十次，`ThreadPoolExecutor(4)` �
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import threading
@@ -301,7 +303,58 @@ def _upstream_error_text(status: int, body: str) -> str:
     return _scrub(detail or f"上游返回 {status}")
 
 
+_GPT_SIZES = {"1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536"}
+
+
+def _is_gpt_image(model: str) -> bool:
+    return model.strip().lower().startswith("gpt-image-")
+
+
+def _reference(value: str) -> tuple[str, bytes, str]:
+    header, _, encoded = value.partition(",")
+    mime = header.removeprefix("data:").removesuffix(";base64")
+    if header == f"data:{mime};base64" and mime in ("image/png", "image/jpeg", "image/webp"):
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+            if raw:
+                return ("reference." + mime.split("/")[1], raw, mime)
+        except (ValueError, binascii.Error):
+            pass
+    raise HTTPException(status_code=422, detail={"code": "bad_reference",
+        "message": "请上传 PNG、JPEG 或 WebP 参考图"})
+
+
+def _image_result(item: dict, deadline: float) -> str:
+    raw = item.get("b64_json")
+    if not raw:
+        url = item.get("url")
+        # 只下载已实测的供应商 HTTPS 地址，不携带用户凭据，不跟随跳转。
+        if not isinstance(url, str) or not url.startswith("https://oss-us.dimenoss.com/"):
+            raise ValueError("未识别的上游图片地址")
+        data = bytearray()
+        try:
+            with requests.get(url, stream=True, allow_redirects=False,
+                              timeout=(10, max(1, deadline - time.time()))) as download:
+                if download.status_code != 200:
+                    raise ValueError(f"图片下载失败（{download.status_code}）")
+                for chunk in download.iter_content(65536):
+                    if time.time() > deadline:
+                        raise TimeoutError("task timeout")
+                    data.extend(chunk)
+                    if len(data) > 24 * 1024 * 1024:  # 转存端限制 32 MiB base64
+                        raise ValueError("上游图片超过转存限制")
+        except requests.RequestException:
+            raise ValueError("上游图片下载失败") from None
+        raw = base64.b64encode(data).decode("ascii")
+    for prefix, mime in (("iVBORw0KGgo", "png"), ("/9j/", "jpeg"), ("UklGR", "webp")):
+        if isinstance(raw, str) and raw.startswith(prefix):
+            return f"data:image/{mime};base64,{raw}"
+    raise ValueError("无法识别上游图片格式")
+
+
 def _build_body(model: str, prompt: str, ratio: str, size: str, ref_image: str) -> dict[str, Any]:
+    if _is_gpt_image(model):
+        return {"model": model, "prompt": prompt, "n": 1, "size": _GPT_SIZES[ratio]}
     content: Any = prompt
     if ref_image:
         content = [
@@ -372,13 +425,20 @@ def _run_task(task_id: str, email: str, key_id: int, model: str, prompt: str,
 
     try:
         key = _plain_key(email, key_id)
+        images = _is_gpt_image(model)
+        body = _build_body(model, prompt, ratio, size, ref_image)
+        path = "/v1/images/generations" if images else "/v1/chat/completions"
+        params = {"json": body}
+        if images and ref_image:
+            path = "/v1/images/edits"
+            params = {"data": body, "files": {"image": _reference(ref_image)}}
+        logger.info(f"[studio] dispatch id={task_id} path={path}")
         resp = requests.post(
-            f"{_upstream_base()}/v1/chat/completions",
-            json=_build_body(model, prompt, ratio, size, ref_image),
+            f"{_upstream_base()}{path}",
+            **params,
             headers={
                 "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream",
+                "Accept": "application/json" if images else "text/event-stream",
             },
             stream=True,
             timeout=(10, _task_timeout()),
@@ -390,6 +450,34 @@ def _run_task(task_id: str, email: str, key_id: int, model: str, prompt: str,
             err_code = "upstream_error"
             err_msg = _upstream_error_text(resp.status_code, body)
             logger.warning(f"[studio] upstream {resp.status_code} id={task_id}: {body[:200]}")
+        elif images:
+            with resp:
+                payload = bytearray()
+                for chunk in resp.iter_content(65536):
+                    if time.time() > deadline:
+                        raise TimeoutError("task timeout")
+                    payload.extend(chunk)
+                result = json.loads(payload)
+                del payload
+            if not isinstance(result, dict) or result.get("error"):
+                err_code, err_msg = "upstream_error", "上游未返回有效的图片结果"
+            else:
+                for item in result.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if time.time() > deadline:
+                        raise TimeoutError("task timeout")
+                    try:
+                        got = _offload(_image_result(item, deadline))
+                    except ValueError as exc:
+                        err_code, err_msg = "upstream_error", str(exc)
+                        break
+                    if not got:
+                        err_code, err_msg = "s3_upload_failed", "图片转存失败，请重试"
+                        break
+                    urls.append(got)
+                    _mark(task_id, image_urls=json.dumps([u["url"] for u in urls]),
+                          object_keys=json.dumps([u["key"] for u in urls if u["key"]]))
         else:
             for line in _iter_lines(resp, deadline):
                 s = line.strip()
@@ -530,6 +618,14 @@ def register_studio_routes(app: "FastAPI") -> None:
         if payload.mode not in _MODES:
             raise HTTPException(status_code=422, detail={"code": "bad_mode", "message": "mode 只能是 generate / edit"})
         ref_image = (payload.ref_image or "").strip()
+        if _is_gpt_image(payload.model):
+            if payload.mode == "generate":
+                ref_image = ""
+            elif ref_image:
+                _reference(ref_image)
+            if payload.ratio not in _GPT_SIZES or payload.size != "1K":
+                raise HTTPException(status_code=422, detail={"code": "bad_image_size",
+                    "message": "GPT Image 请选择 1K，比例限 1:1、3:2 或 2:3"})
         if payload.mode == "edit" and not ref_image:
             raise HTTPException(status_code=422, detail={"code": "ref_required", "message": "编辑模式需要一张参考图"})
         if not _db_ready():
